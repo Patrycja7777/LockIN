@@ -5,14 +5,19 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.SavedStateHandle
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.core.app.ApplicationProvider
 import com.example.lockin.data.CourseKind
 import com.example.lockin.data.AnswerOption
@@ -135,8 +140,13 @@ class AppScreenTest {
         compose.onNodeWithText("B. Błędna odpowiedź").performScrollTo().performClick()
         compose.onNodeWithText("Sprawdź odpowiedź").performScrollTo().performClick()
         compose.onNodeWithText("Sprawdź odpowiedź").assertIsNotEnabled()
-        compose.onNodeWithText("A. Poprawna odpowiedź").assertIsNotEnabled().assertIsOff()
+        compose.onNodeWithTag("answer-$id-A").assertIsNotEnabled().assertIsOff()
         compose.onNodeWithText("B. Błędna odpowiedź").assertIsNotEnabled().assertIsOn()
+        compose.onNodeWithTag("answer-$id-B").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Niepoprawna odpowiedź, zaznaczono"),
+        )
+        compose.onNodeWithTag("correct-answer-$id-A").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Odpowiedź jest zablokowana w tym podejściu do nauki.").assertDoesNotExist()
 
         // A second event cannot change the already checked selection even before a redraw.
         compose.runOnIdle {
@@ -174,52 +184,64 @@ class AppScreenTest {
             assertEquals(setOf("A", "C"), model.learningAnswers.getValue(id).selectedIds.toSet())
         }
         assertEquals(1, model.courses.value.single().completed)
+        compose.onNodeWithText("Pierwszy niezaliczony").performScrollTo().performClick()
+        await { model.itemIndex.value == 1 }
+        compose.onNodeWithText("Pytanie 2").assertIsDisplayed()
     }
 
-    @Test fun examUsesThirtyUniqueQuestionsAndDisplaysCorrectAndWrongTotals() {
+    @Test fun examUsesThirtyPercentWithoutDuplicatesAndDisplaysCorrectAndWrongTotals() {
         val small = addQuiz("exam-small", 3)
         val large = addQuiz("exam-large", 35)
+        val huge = addQuiz("exam-huge", 200)
         val model = MainViewModel(app, SavedStateHandle())
         compose.setContent { LockInApp(model) }
-        await { model.courses.value.size == 2 }
+        await { model.courses.value.size == 3 }
 
-        compose.onNodeWithText(small.title).performClick()
+        compose.onNodeWithText(small.title).performScrollTo().performClick()
         await { model.items.value.size == 3 }
-        compose.onNodeWithText("Rozpocznij egzamin — liczba pytań: 3").performScrollTo().performClick()
+        compose.onNodeWithText("Rozpocznij egzamin").performClick()
         compose.runOnIdle {
-            assertEquals(3, model.exam!!.itemIds.size)
-            assertEquals(3, model.exam!!.itemIds.distinct().size)
+            assertEquals(1, model.exam!!.itemIds.size)
+            assertEquals(1, model.exam!!.itemIds.distinct().size)
             model.closeExam()
             model.openCourse(large.id)
         }
         await { model.items.value.size == 35 && model.items.value.all { it.item.courseId == large.id } }
-        compose.onNodeWithText("Rozpocznij egzamin — liczba pytań: 30").performScrollTo().performClick()
+        compose.onNodeWithText("Pytań: 11 • 30%").assertIsDisplayed()
+        compose.onNodeWithText("Rozpocznij egzamin").performClick()
         compose.runOnIdle {
             val session = model.exam!!
-            assertEquals(30, session.itemIds.size)
-            assertEquals(30, session.itemIds.distinct().size)
-            session.itemIds.take(20).forEach { model.setExamAnswer(it, listOf("A")) }
-            session.itemIds.drop(20).take(5).forEach { model.setExamAnswer(it, listOf("B")) }
-            // Five unanswered questions must be counted among wrong answers.
+            assertEquals(11, session.itemIds.size)
+            assertEquals(11, session.itemIds.distinct().size)
+            session.itemIds.take(7).forEach { model.setExamAnswer(it, listOf("A")) }
+            session.itemIds.drop(7).take(2).forEach { model.setExamAnswer(it, listOf("B")) }
+            // Two unanswered questions must be counted among wrong answers.
         }
         compose.onNodeWithText("Zakończ egzamin").performScrollTo().performClick()
         compose.onNodeWithText("Zakończ").performClick()
         await { model.exam?.finished == true && !model.busy }
-        compose.onNodeWithText("Poprawne odpowiedzi: 20").assertIsDisplayed()
-        compose.onNodeWithText("Błędne odpowiedzi: 10").assertIsDisplayed()
+        compose.onNodeWithText("Poprawne odpowiedzi: 7").assertIsDisplayed()
+        compose.onNodeWithText("Błędne odpowiedzi: 4").assertIsDisplayed()
         await { model.attempts.value.isNotEmpty() }
-        assertEquals(30, model.attempts.value.single().total)
-        assertEquals(20, model.attempts.value.single().correct)
+        assertEquals(11, model.attempts.value.single().total)
+        assertEquals(7, model.attempts.value.single().correct)
+        compose.runOnIdle { model.closeExam(); model.openCourse(huge.id) }
+        await { model.items.value.size == 200 && model.items.value.all { it.item.courseId == huge.id } }
+        compose.onNodeWithText("Rozpocznij egzamin").performClick()
+        compose.runOnIdle {
+            assertEquals(60, model.exam!!.itemIds.size)
+            assertEquals(60, model.exam!!.itemIds.distinct().size)
+        }
     }
 
-    @Test fun restoresUnfinishedOldExamWithNewLimitButKeepsFinishedHistory() {
+    @Test fun restoresExistingExamQuestionsAndAnswersWithoutTruncatingThem() {
         val ids = (1..50).map { "legacy-$it" }
         val old = ExamSession("legacy", ids, ids.associateWith { listOf("A") }, index = 49)
         val saved = SavedStateHandle(mapOf("examJson" to ContentCodec.json.encodeToString(ExamSession.serializer(), old)))
         val restored = MainViewModel(app, saved).exam!!
-        assertEquals(ids.take(30), restored.itemIds)
-        assertEquals(29, restored.index)
-        assertEquals(ids.take(30).toSet(), restored.answers.keys)
+        assertEquals(ids, restored.itemIds)
+        assertEquals(49, restored.index)
+        assertEquals(ids.toSet(), restored.answers.keys)
 
         val finished = old.copy(finished = true, correct = 40)
         val completedSaved = SavedStateHandle(mapOf("examJson" to ContentCodec.json.encodeToString(ExamSession.serializer(), finished)))
@@ -320,8 +342,15 @@ class AppScreenTest {
         await { model.courses.value.isNotEmpty() }
         compose.onNodeWithText(course.title).performClick()
         await { model.items.value.size == 2 }
+        compose.runOnIdle { model.startExam() }
+        val examIds = model.exam!!.itemIds.toSet()
+        runBlocking {
+            model.items.value.filterNot { it.item.id in examIds }.forEach {
+                app.repository.markCompleted(it.item.id, true)
+            }
+        }
+        await { model.courses.value.single().completed == 1 }
         compose.runOnIdle {
-            model.startExam()
             model.exam!!.itemIds.forEach { model.setExamAnswer(it, listOf("A")) }
             model.finishExam()
         }
@@ -334,6 +363,46 @@ class AppScreenTest {
         assertTrue(model.completedCourseIds.value.isEmpty())
         assertEquals(0, model.itemIndex.value)
         assertEquals(1, runBlocking { app.repository.observeAttempts().first().size })
+    }
+
+    @Test fun courseHeaderIsCenteredAndShowsMetadataBesideTheExamInsteadOfImport() {
+        val course = addQuiz("compact-header", 100)
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.isNotEmpty() }
+        compose.onNodeWithText(course.title).performClick()
+        await { model.items.value.size == 100 }
+        compose.onNodeWithText("Dodaj plik").assertDoesNotExist()
+        compose.onNodeWithText("0% • 1/100").assertIsDisplayed()
+        compose.onNodeWithText("Pytanie 1").assertIsDisplayed()
+        val title = compose.onNodeWithTag("course-title").fetchSemanticsNode().boundsInRoot
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val metadata = compose.onNodeWithTag("course-metadata").fetchSemanticsNode().boundsInRoot
+        val exam = compose.onNodeWithText("Rozpocznij egzamin").fetchSemanticsNode().boundsInRoot
+        assertTrue(kotlin.math.abs(title.center.x - root.center.x) < 2f)
+        assertTrue(title.bottom <= metadata.top)
+        assertTrue(metadata.right <= exam.left)
+        compose.onNodeWithContentDescription("Wróć").performClick()
+        compose.onNodeWithText("Dodaj plik").assertIsDisplayed()
+    }
+
+    @Test fun anIncompleteMultipleChoiceAnswerShowsTheFullCorrectSetInFeedbackBoxes() {
+        val course = addQuiz("partial-answer", 2, multiple = true)
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.isNotEmpty() }
+        compose.onNodeWithText(course.title).performClick()
+        await { model.items.value.size == 2 }
+        val id = model.items.value.first().item.id
+        compose.onNodeWithTag("answer-$id-A").performClick()
+        compose.onNodeWithText("Sprawdź odpowiedź").performScrollTo().performClick()
+        compose.onNodeWithTag("answer-$id-A").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Poprawna odpowiedź, zaznaczono"),
+        )
+        compose.onNodeWithTag("correct-answer-$id-A").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("correct-answer-$id-C").performScrollTo().assertIsDisplayed()
+        assertEquals(0, model.courses.value.single().completed)
+        assertTrue(model.learningAnswers.getValue(id).checked)
     }
 
     private fun addTheory(id: String): ImportedCourse {

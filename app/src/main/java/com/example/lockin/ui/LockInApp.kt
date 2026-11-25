@@ -22,16 +22,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -144,39 +142,30 @@ fun LockInApp(model: MainViewModel) {
         Scaffold(
             topBar = {
                 Surface(color = MaterialTheme.colorScheme.background) {
-                    Column(
+                    if (tab == "courses" && selectedCourseId.isNotBlank()) {
+                        CourseHeader(
+                            course, index, model.exam, model.busy,
+                            itemsReady = rows.isNotEmpty() && rows.all { it.item.courseId == selectedCourseId },
+                            onBack = ::back, onStartExam = model::startExam,
+                        )
+                    } else Column(
                         Modifier.fillMaxWidth().statusBarsPadding()
                             .padding(horizontal = 16.dp).padding(top = 32.dp),
                     ) {
-                        if (tab == "courses" && selectedCourseId.isNotBlank()) {
-                            TextButton(onClick = { back() }, enabled = !model.busy) {
-                                Icon(LockInIcons.Previous, contentDescription = null, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Wróć")
-                            }
-                        }
                         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 when {
-                                    tab == "courses" && course != null -> course.title
                                     tab == "statistics" -> "Postęp kursów"
                                     else -> tabs.first { it.id == tab }.title
                                 },
                                 modifier = Modifier.weight(1f),
-                                style = if (tab == "courses" && course != null) MaterialTheme.typography.headlineMedium
-                                    else MaterialTheme.typography.headlineLarge,
+                                style = MaterialTheme.typography.headlineLarge,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                             )
-                            if (tab == "courses") {
-                                Button(
+                            if (tab == "courses" && selectedCourseId.isBlank()) {
+                                AccentButton(
                                     onClick = { picker.launch(arrayOf("*/*")) },
                                     enabled = !model.busy && model.exam == null && model.importRequest == null,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    ),
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
                                     Icon(LockInIcons.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -399,25 +388,25 @@ private fun CourseScreen(
     LaunchedEffect(row.item.id) { scroll.scrollTo(0) }
 
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("${kind.label()} • ${course.percent()}% • zaliczone ${course.completed}/${course.total}")
         if (course.archived) {
             Text("Kurs w archiwum. Postęp i wyniki egzaminów zostały zachowane.")
             OutlinedButton(onClick = { model.restoreCourse(course.id) }, enabled = !model.busy) { Text("Przywróć kurs") }
         }
-        if (kind == CourseKind.QUIZ && !course.archived) {
-            Text("Tryb nauki", style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = model::startExam, enabled = !model.busy) {
-                Text("Rozpocznij egzamin — liczba pytań: ${minOf(ExamSession.QUESTION_LIMIT, rows.size)}")
-            }
+        QuestionStatus(
+            index + 1, row.completed, Modifier.testTag("question-status-${row.item.id}"),
+            label = if (kind == CourseKind.QUIZ) "Pytanie" else "Materiał",
+        )
+        if (kind == CourseKind.QUIZ) QuestionPrompt(content) else {
+            if (content.title.isNotBlank()) Text(content.title, style = MaterialTheme.typography.titleLarge)
+            MaterialBody(content)
         }
-        HorizontalDivider()
-        Text("Materiał ${index + 1} z ${rows.size}")
-        if (content.title.isNotBlank()) Text(content.title, style = MaterialTheme.typography.titleLarge)
-        MaterialBody(content)
-        Text(if (row.completed) "Status: zaliczone" else "Status: niezaliczone", fontWeight = FontWeight.Bold)
 
         if (course.archived) {
-            if (kind == CourseKind.QUIZ) AnswerExplanation(content)
+            if (kind == CourseKind.QUIZ) {
+                QuizAnswerBoxes(row.item.id, content, emptyList(), enabled = false, onChange = {})
+                CorrectAnswerBoxes(row.item.id, content)
+                if (content.explanation.isNotBlank()) SelectionContainer { Text(content.explanation) }
+            }
         } else if (kind == CourseKind.QUIZ) {
             LearningQuestion(row, content, model)
         } else {
@@ -432,16 +421,28 @@ private fun CourseScreen(
         }
         HorizontalDivider()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { model.goToItem(index - 1) }, enabled = index > 0, modifier = Modifier.weight(1f)) { Text("Poprzednie") }
-            OutlinedButton(onClick = { model.goToItem(index + 1) }, enabled = index < rows.lastIndex, modifier = Modifier.weight(1f)) { Text("Następne") }
+            OutlinedButton(onClick = { model.goToItem(index - 1) }, enabled = !model.busy && index > 0, modifier = Modifier.weight(1f)) { Text("Poprzednie") }
+            OutlinedButton(onClick = { model.goToItem(index + 1) }, enabled = !model.busy && index < rows.lastIndex, modifier = Modifier.weight(1f)) { Text("Następne") }
         }
-        TextButton(onClick = {
+        AccentButton(onClick = {
             val next = rows.indexOfFirst { !it.completed }
             if (next >= 0) model.goToItem(next)
-        }, enabled = rows.any { !it.completed }) { Text("Przejdź do pierwszego niezaliczonego") }
-        Row {
-            if (!course.archived) TextButton(onClick = onReset, enabled = !model.busy) { Text("Wyzeruj postęp") }
-            TextButton(onClick = onDelete, enabled = !model.busy) { Text("Usuń kurs") }
+        }, enabled = !model.busy && rows.any { !it.completed }, modifier = Modifier.fillMaxWidth()) {
+            Icon(LockInIcons.Next, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Pierwszy niezaliczony", fontWeight = FontWeight.SemiBold)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!course.archived) AccentButton(onClick = onReset, enabled = !model.busy, modifier = Modifier.weight(1f)) {
+                Icon(LockInIcons.Reset, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Wyzeruj postęp", fontWeight = FontWeight.SemiBold)
+            }
+            AccentButton(onClick = onDelete, enabled = !model.busy, modifier = Modifier.weight(1f)) {
+                Icon(LockInIcons.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Usuń kurs", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -461,49 +462,26 @@ private fun MaterialBody(content: LessonContent) {
 @Composable
 private fun LearningQuestion(row: ItemWithProgress, content: LessonContent, model: MainViewModel) {
     val answer = model.learningAnswers[row.item.id] ?: LearningAnswer()
-    AnswerChoices(content, answer.selectedIds, enabled = !answer.checked && !model.busy) {
+    QuizAnswerBoxes(row.item.id, content, answer.selectedIds, enabled = !answer.checked && !model.busy, checked = answer.checked) {
         model.setLearningAnswer(row.item.id, it)
     }
-    Button(
+    AccentButton(
         onClick = { model.checkLearningAnswer(row.item.id) },
         enabled = answer.selectedIds.isNotEmpty() && !answer.checked && !model.busy,
     ) { Text("Sprawdź odpowiedź") }
     if (answer.checked) {
-        Text(if (isCorrectAnswer(content, answer.selectedIds)) "Poprawna odpowiedź — zadanie zaliczone." else "Niepoprawna odpowiedź.", fontWeight = FontWeight.Bold)
-        Text("Odpowiedź jest zablokowana w tym podejściu do nauki.")
-        AnswerExplanation(content)
+        val correct = isCorrectAnswer(content, answer.selectedIds)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(
+                if (correct) LockInIcons.Check else LockInIcons.Close, contentDescription = null,
+                tint = if (correct) CorrectAnswerColor else WrongAnswerColor, modifier = Modifier.size(18.dp),
+            )
+            Text(if (correct) "Poprawna odpowiedź — zadanie zaliczone." else "Niepoprawna odpowiedź.", fontWeight = FontWeight.Bold)
+        }
+        if (!correct) CorrectAnswerBoxes(row.item.id, content)
+        if (content.explanation.isNotBlank()) SelectionContainer { Text(content.explanation) }
     }
     if (row.completed) TextButton(onClick = { model.markCompleted(row.item.id, false) }) { Text("Cofnij zaliczenie") }
-}
-
-@Composable
-private fun AnswerChoices(content: LessonContent, selected: List<String>, enabled: Boolean, onChange: (List<String>) -> Unit) {
-    val multiple = content.correctIds.size > 1
-    Text(if (multiple) "Zaznacz wszystkie poprawne odpowiedzi." else "Wybierz jedną odpowiedź.")
-    content.options.forEach { option ->
-        val chosen = option.id in selected
-        Row(
-            Modifier.fillMaxWidth().toggleable(
-                value = chosen, enabled = enabled,
-                role = if (multiple) Role.Checkbox else Role.RadioButton,
-                onValueChange = {
-                    onChange(if (!multiple) listOf(option.id) else if (chosen) selected - option.id else selected + option.id)
-                },
-            ).padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (multiple) Checkbox(chosen, onCheckedChange = null, enabled = enabled)
-            else RadioButton(chosen, onClick = null, enabled = enabled)
-            Spacer(Modifier.width(8.dp))
-            Text("${option.id}. ${option.text}", modifier = Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun AnswerExplanation(content: LessonContent) {
-    Text("Poprawne odpowiedzi: ${content.correctIds.joinToString(", ")}")
-    if (content.explanation.isNotBlank()) SelectionContainer { Text(content.explanation) }
 }
 
 @Composable
@@ -521,15 +499,19 @@ private fun ExamScreen(session: ExamSession, rows: List<ItemWithProgress>, model
                 Button(onClick = model::closeExam) { Text("Wróć do nauki") }
                 HorizontalDivider()
             }
-            items(session.itemIds, key = { it }) { id ->
+            itemsIndexed(session.itemIds, key = { _, id -> id }) { questionIndex, id ->
                 val content = remember(byId.getValue(id).item.contentJson) { ContentCodec.decode(byId.getValue(id).item.contentJson) }
                 val answers = session.answers[id].orEmpty()
-                Text(if (isCorrectAnswer(content, answers)) "Zaliczone" else "Niezaliczone", fontWeight = FontWeight.Bold)
-                MaterialBody(content)
-                content.options.forEach { Text("${it.id}. ${it.text}") }
-                Text("Twoje odpowiedzi: ${answers.joinToString(", ").ifEmpty { "brak" }}")
-                AnswerExplanation(content)
-                HorizontalDivider()
+                val correct = isCorrectAnswer(content, answers)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuestionStatus(questionIndex + 1, correct)
+                    QuestionPrompt(content)
+                    QuizAnswerBoxes("review-$id", content, answers, enabled = false, checked = true, onChange = {})
+                    if (!correct) CorrectAnswerBoxes("review-$id", content)
+                    if (answers.isEmpty()) Text("Nie udzielono odpowiedzi.")
+                    if (content.explanation.isNotBlank()) SelectionContainer { Text(content.explanation) }
+                    HorizontalDivider()
+                }
             }
         }
         return
@@ -540,18 +522,15 @@ private fun ExamScreen(session: ExamSession, rows: List<ItemWithProgress>, model
     var confirmFinish by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(id) { scroll.scrollTo(0) }
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Egzamin — pytanie ${session.index + 1} z ${session.itemIds.size}", style = MaterialTheme.typography.titleLarge)
-        Text("Bez limitu czasu. Wynik i wyjaśnienia zobaczysz po zakończeniu.")
-        Text("Udzielone odpowiedzi: ${session.answers.values.count { it.isNotEmpty() }}/${session.itemIds.size}")
-        if (content.title.isNotBlank()) Text(content.title, style = MaterialTheme.typography.titleMedium)
-        MaterialBody(content)
-        AnswerChoices(content, session.answers[id].orEmpty(), enabled = !model.busy) { model.setExamAnswer(id, it) }
+        QuestionStatus(session.index + 1, byId.getValue(id).completed)
+        QuestionPrompt(content)
+        QuizAnswerBoxes(id, content, session.answers[id].orEmpty(), enabled = !model.busy) { model.setExamAnswer(id, it) }
         TextButton(onClick = { model.setExamAnswer(id, emptyList()) }, enabled = !model.busy) { Text("Wyczyść odpowiedź") }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { model.goToExamItem(session.index - 1) }, enabled = session.index > 0 && !model.busy, modifier = Modifier.weight(1f)) { Text("Poprzednie") }
             OutlinedButton(onClick = { model.goToExamItem(session.index + 1) }, enabled = session.index < session.itemIds.lastIndex && !model.busy, modifier = Modifier.weight(1f)) { Text("Następne") }
         }
-        Button(onClick = { confirmFinish = true }, enabled = !model.busy) { Text("Zakończ egzamin") }
+        AccentButton(onClick = { confirmFinish = true }, enabled = !model.busy) { Text("Zakończ egzamin") }
     }
     if (confirmFinish) AlertDialog(
         onDismissRequest = { confirmFinish = false },

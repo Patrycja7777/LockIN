@@ -67,6 +67,10 @@ data class ExamSession(
     val correct: Int = 0,
 ) {
     companion object {
-        const val QUESTION_LIMIT = 30
+        const val QUESTION_PERCENT = 30
+
+        /** Round up so every non-empty course has at least one exam question. */
+        fun questionCount(poolSize: Int): Int = if (poolSize <= 0) 0
+            else ((poolSize.toLong() * QUESTION_PERCENT + 99) / 100).toInt()
     }
 }

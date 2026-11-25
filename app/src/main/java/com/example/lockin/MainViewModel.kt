@@ -304,7 +304,8 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         val courseId = selectedCourseId.value
         if (busy || available.isEmpty() || available.any { it.item.courseId != courseId }) return
         if (courses.value.none { it.id == courseId && it.kind == CourseKind.QUIZ.name && !it.archived }) return
-        updateExam(ExamSession(courseId, available.map { it.item.id }.shuffled().take(ExamSession.QUESTION_LIMIT)))
+        val count = ExamSession.questionCount(available.size)
+        updateExam(ExamSession(courseId, available.map { it.item.id }.shuffled().take(count)))
     }
     fun closeExam() { if (!busy) updateExam(null) }
 
@@ -345,13 +346,10 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
     private fun restoreExam(): ExamSession? = runCatching {
         saved.get<String>("examJson")?.let {
             val session = ContentCodec.json.decodeFromString(ExamSession.serializer(), it)
-            if (session.finished || session.itemIds.size <= ExamSession.QUESTION_LIMIT) session else {
-                val ids = session.itemIds.take(ExamSession.QUESTION_LIMIT)
-                session.copy(
-                    itemIds = ids,
-                    answers = session.answers.filterKeys { key -> key in ids },
-                    index = session.index.coerceIn(0, ids.lastIndex),
-                )
+            // Keep the questions and answers of an exam that was already in progress.
+            // The percentage applies when a new exam is started, including pools larger than 100.
+            session.takeIf { value -> value.itemIds.isNotEmpty() }?.let { value ->
+                if (value.finished) value else value.copy(index = value.index.coerceIn(0, value.itemIds.lastIndex))
             }
         }
     }.getOrNull()
