@@ -72,9 +72,9 @@ import com.example.lockin.data.CourseSummary
 import com.example.lockin.data.ExamAttemptEntity
 import com.example.lockin.data.ExamSession
 import com.example.lockin.data.ItemWithProgress
+import com.example.lockin.data.LearningAnswer
 import com.example.lockin.data.LessonContent
 import com.example.lockin.data.isCorrectAnswer
-import com.example.lockin.data.stableHash
 import java.text.DateFormat
 import java.util.Date
 
@@ -198,8 +198,8 @@ fun LockInApp(model: MainViewModel) {
                             )
                         }
                         "statistics" -> StatisticsScreen(courses, attempts, ::openCourse)
-                        // Intentionally empty: these two screens are reserved for a later version.
-                        "calendar", "personalization" -> Box(Modifier.fillMaxSize())
+                        "calendar" -> Box(Modifier.fillMaxSize())
+                        "personalization" -> PersonalizationScreen()
                     }
                 }
             }
@@ -318,7 +318,9 @@ private fun CourseScreen(
         Text("${kind.label()} • ${course.percent()}% • zaliczone ${course.completed}/${course.total}")
         if (kind == CourseKind.QUIZ) {
             Text("Tryb nauki", style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = model::startExam, enabled = !model.busy) { Text("Rozpocznij egzamin (do 50 pytań)") }
+            OutlinedButton(onClick = model::startExam, enabled = !model.busy) {
+                Text("Rozpocznij egzamin — liczba pytań: ${minOf(ExamSession.QUESTION_LIMIT, rows.size)}")
+            }
         }
         HorizontalDivider()
         Text("Materiał ${index + 1} z ${rows.size}")
@@ -368,16 +370,17 @@ private fun MaterialBody(content: LessonContent) {
 
 @Composable
 private fun LearningQuestion(row: ItemWithProgress, content: LessonContent, model: MainViewModel) {
-    val stateKey = row.item.id + stableHash(row.item.contentJson)
-    var selected by rememberSaveable(stateKey) { mutableStateOf(emptyList<String>()) }
-    var checked by rememberSaveable(stateKey) { mutableStateOf(false) }
-    AnswerChoices(content, selected, enabled = true, onChange = { selected = it; checked = false })
-    Button(onClick = {
-        checked = true
-        if (isCorrectAnswer(content, selected)) model.markCompleted(row.item.id, true)
-    }, enabled = selected.isNotEmpty()) { Text("Sprawdź odpowiedź") }
-    if (checked) {
-        Text(if (isCorrectAnswer(content, selected)) "Poprawna odpowiedź — zadanie zaliczone." else "Niepoprawna odpowiedź. Spróbuj ponownie.", fontWeight = FontWeight.Bold)
+    val answer = model.learningAnswers[row.item.id] ?: LearningAnswer()
+    AnswerChoices(content, answer.selectedIds, enabled = !answer.checked && !model.busy) {
+        model.setLearningAnswer(row.item.id, it)
+    }
+    Button(
+        onClick = { model.checkLearningAnswer(row.item.id) },
+        enabled = answer.selectedIds.isNotEmpty() && !answer.checked && !model.busy,
+    ) { Text("Sprawdź odpowiedź") }
+    if (answer.checked) {
+        Text(if (isCorrectAnswer(content, answer.selectedIds)) "Poprawna odpowiedź — zadanie zaliczone." else "Niepoprawna odpowiedź.", fontWeight = FontWeight.Bold)
+        Text("Odpowiedź jest zablokowana w tym podejściu do nauki.")
         AnswerExplanation(content)
     }
     if (row.completed) TextButton(onClick = { model.markCompleted(row.item.id, false) }) { Text("Cofnij zaliczenie") }
@@ -421,6 +424,8 @@ private fun ExamScreen(session: ExamSession, rows: List<ItemWithProgress>, model
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Text("Egzamin zakończony", style = MaterialTheme.typography.titleLarge)
+                Text("Poprawne odpowiedzi: ${session.correct}")
+                Text("Błędne odpowiedzi: ${session.itemIds.size - session.correct}")
                 Text("Wynik: ${session.correct}/${session.itemIds.size} (${session.correct * 100 / session.itemIds.size.coerceAtLeast(1)}%)")
                 Text("Poprawnie rozwiązane zadania zostały zaliczone w postępie kursu.")
                 Button(onClick = model::closeExam) { Text("Wróć do nauki") }
@@ -465,6 +470,25 @@ private fun ExamScreen(session: ExamSession, rows: List<ItemWithProgress>, model
         confirmButton = { TextButton(onClick = { confirmFinish = false; model.finishExam() }) { Text("Zakończ") } },
         dismissButton = { TextButton(onClick = { confirmFinish = false }) { Text("Wróć") } },
     )
+}
+
+@Composable
+private fun PersonalizationScreen() {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Motyw aplikacji", style = MaterialTheme.typography.titleLarge)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {}, modifier = Modifier.weight(1f)) { Text("Tryb jasny") }
+            OutlinedButton(onClick = {}, modifier = Modifier.weight(1f)) { Text("Tryb ciemny") }
+        }
+        HorizontalDivider()
+        Text("Kolor akcentów", style = MaterialTheme.typography.titleLarge)
+        OutlinedButton(onClick = {}, modifier = Modifier.fillMaxWidth()) {
+            Text("Wybierz kolor akcentów")
+        }
+    }
 }
 
 @Composable

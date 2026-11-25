@@ -52,6 +52,11 @@ fun stableHash(value: String): String = MessageDigest.getInstance("SHA-256")
 fun isCorrectAnswer(content: LessonContent, selectedIds: Collection<String>): Boolean =
     content.correctIds.isNotEmpty() && selectedIds.toSet() == content.correctIds.toSet()
 
+data class LearningAnswer(
+    val selectedIds: List<String> = emptyList(),
+    val checked: Boolean = false,
+)
+
 @Serializable
 data class ExamSession(
     val courseId: String,
@@ -60,4 +65,8 @@ data class ExamSession(
     val index: Int = 0,
     val finished: Boolean = false,
     val correct: Int = 0,
-)
+) {
+    companion object {
+        const val QUESTION_LIMIT = 30
+    }
+}

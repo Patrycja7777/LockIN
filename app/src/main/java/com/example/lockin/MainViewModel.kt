@@ -14,7 +14,8 @@ import com.example.lockin.data.ContentCodec
 import com.example.lockin.data.CourseKind
 import com.example.lockin.data.ExamSession
 import com.example.lockin.data.ImportedCourse
-import com.example.lockin.data.ItemWithProgress
+import com.example.lockin.data.LearningAnswer
+import com.example.lockin.data.LessonContent
 import com.example.lockin.data.isCorrectAnswer
 import com.example.lockin.importer.CourseImporter
 import kotlinx.coroutines.CancellationException
@@ -54,17 +55,26 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         private set
     var exam by mutableStateOf<ExamSession?>(restoreExam())
         private set
+    var learningAnswers by mutableStateOf<Map<String, LearningAnswer>>(emptyMap())
+        private set
 
     fun selectTab(tab: String) { if (!busy) saved["tab"] = tab }
     fun openCourse(id: String) {
         if (busy) return
-        if (selectedCourseId.value != id) { updateExam(null); saved["itemIndex"] = 0 }
+        if (selectedCourseId.value != id) {
+            updateExam(null)
+            learningAnswers = emptyMap()
+            saved["itemIndex"] = 0
+        }
         saved["courseId"] = id
         saved["tab"] = "courses"
     }
     fun closeCourse() {
         if (busy) return
-        updateExam(null); saved["courseId"] = ""; saved["itemIndex"] = 0
+        updateExam(null)
+        learningAnswers = emptyMap()
+        saved["courseId"] = ""
+        saved["itemIndex"] = 0
     }
     fun goToItem(index: Int) { saved["itemIndex"] = index.coerceAtLeast(0) }
     fun dismissError() { error = null }
@@ -133,6 +143,7 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
     private suspend fun saveCourse(course: ImportedCourse) {
         repository.importCourse(course)
         updateExam(null)
+        learningAnswers = emptyMap()
         saved["courseId"] = course.id
         saved["tab"] = "courses"
         saved["itemIndex"] = 0
@@ -145,9 +156,34 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         catch (failure: Exception) { report(failure) }
     }
 
+    fun setLearningAnswer(itemId: String, answerIds: List<String>) {
+        if (busy || exam != null || learningAnswers[itemId]?.checked == true) return
+        val content = learningContent(itemId) ?: return
+        val offeredIds = content.options.map { it.id }.toSet()
+        val selected = answerIds.distinct().filter { it in offeredIds }
+            .let { if (content.correctIds.size == 1) it.take(1) else it }
+        learningAnswers = learningAnswers + (itemId to LearningAnswer(selected))
+    }
+
+    fun checkLearningAnswer(itemId: String) {
+        if (busy || exam != null) return
+        val answer = learningAnswers[itemId] ?: return
+        if (answer.checked || answer.selectedIds.isEmpty()) return
+        val content = learningContent(itemId) ?: return
+        // Lock synchronously, before saving progress or processing another tap.
+        learningAnswers = learningAnswers + (itemId to answer.copy(checked = true))
+        if (isCorrectAnswer(content, answer.selectedIds)) markCompleted(itemId, true)
+    }
+
+    private fun learningContent(itemId: String): LessonContent? = items.value
+        .firstOrNull { it.item.id == itemId && it.item.courseId == selectedCourseId.value }
+        ?.let { ContentCodec.decode(it.item.contentJson) }
+        ?.takeIf { it.options.isNotEmpty() && it.correctIds.isNotEmpty() }
+
     fun resetCourse(id: String) = viewModelScope.launch {
         try {
             repository.resetProgress(id)
+            if (selectedCourseId.value == id) learningAnswers = emptyMap()
             message = "Wyzerowano postęp kursu."
         } catch (failure: Exception) { report(failure) }
     }
@@ -161,8 +197,11 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
     }
 
     fun startExam() {
-        if (busy || items.value.isEmpty()) return
-        updateExam(ExamSession(selectedCourseId.value, items.value.map { it.item.id }.shuffled().take(50)))
+        val available = items.value
+        val courseId = selectedCourseId.value
+        if (busy || available.isEmpty() || available.any { it.item.courseId != courseId }) return
+        if (courses.value.none { it.id == courseId && it.kind == CourseKind.QUIZ.name }) return
+        updateExam(ExamSession(courseId, available.map { it.item.id }.shuffled().take(ExamSession.QUESTION_LIMIT)))
     }
     fun closeExam() { if (!busy) updateExam(null) }
 
@@ -200,7 +239,17 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         saved["examJson"] = value?.let { ContentCodec.json.encodeToString(ExamSession.serializer(), it) }
     }
     private fun restoreExam(): ExamSession? = runCatching {
-        saved.get<String>("examJson")?.let { ContentCodec.json.decodeFromString(ExamSession.serializer(), it) }
+        saved.get<String>("examJson")?.let {
+            val session = ContentCodec.json.decodeFromString(ExamSession.serializer(), it)
+            if (session.finished || session.itemIds.size <= ExamSession.QUESTION_LIMIT) session else {
+                val ids = session.itemIds.take(ExamSession.QUESTION_LIMIT)
+                session.copy(
+                    itemIds = ids,
+                    answers = session.answers.filterKeys { key -> key in ids },
+                    index = session.index.coerceIn(0, ids.lastIndex),
+                )
+            }
+        }
     }.getOrNull()
 
     private fun releaseFile(uri: Uri) {

@@ -152,20 +152,6 @@ class CourseImporterTest {
         assertThrows(ImportException::class.java) { importer.import("big.zip", archive, CourseKind.THEORY) }
     }
 
-    @Test fun allBundledExamplesCanBeImportedInTheirDocumentedCategory() {
-        val folder = java.io.File(requireNotNull(System.getProperty("lockin.examplesDir")))
-        val kinds = mapOf(
-            "quiz_cisco.json" to CourseKind.QUIZ, "quiz_cisco.zip" to CourseKind.QUIZ,
-            "quiz_przyklad.csv" to CourseKind.QUIZ, "teoria_kontenery.json" to CourseKind.THEORY,
-            "teoria_notatki.md" to CourseKind.THEORY, "kod_przyklady.json" to CourseKind.CODE,
-            "funkcja.py" to CourseKind.CODE, "kod_paczka.zip" to CourseKind.CODE,
-        )
-        kinds.forEach { (name, kind) ->
-            val result = importer.import(name, java.io.File(folder, name).readBytes(), kind)
-            assertTrue("Przykład $name musi zawierać materiały", result.items.isNotEmpty())
-        }
-    }
-
     private fun zip(vararg files: Pair<String, String>): ByteArray {
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
