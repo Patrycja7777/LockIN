@@ -43,6 +43,8 @@ class AppScreenTest {
 
     @Before fun clearTestDatabase() = runBlocking {
         withContext(Dispatchers.IO) { app.database.clearAllTables() }
+        app.getSharedPreferences("lockin_settings", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        Unit
     }
 
     @Test fun showsFourTabsCalendarAndPersonalizationButtons() {
@@ -54,13 +56,46 @@ class AppScreenTest {
         compose.onAllNodesWithText("Kalendarz").assertCountEquals(2)
         compose.onNodeWithText("Personalizacja").performClick()
         compose.onAllNodesWithText("Personalizacja").assertCountEquals(2)
-        compose.onNodeWithText("Tryb jasny").assertIsDisplayed()
-        compose.onNodeWithText("Tryb ciemny").assertIsDisplayed()
+        compose.onNodeWithText("Motyw aplikacji").assertIsDisplayed()
         compose.onNodeWithText("Wybierz kolor akcentów").assertIsDisplayed()
+        compose.onNodeWithText("Jasny").assertDoesNotExist()
+        compose.onNodeWithText("Ciemny").assertDoesNotExist()
+        compose.onNodeWithText("Wybierz kolor akcentów").performClick()
+        compose.onNodeWithText("Fioletowy").assertIsDisplayed()
+        compose.onNodeWithText("Zamknij").performClick()
         compose.onNodeWithText("Statystyki").performClick()
         compose.onNodeWithText("Brak kursów do wyświetlenia statystyk.").assertIsDisplayed()
         compose.onNodeWithText("Kursy").performClick()
         compose.onNodeWithText("Dodaj plik").assertIsDisplayed()
+    }
+
+    @Test fun themeChangesOnlyAfterSavingAndSurvivesANewViewModel() {
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        compose.onNodeWithText("Personalizacja").performClick()
+        compose.onNodeWithText("Motyw aplikacji").performClick()
+        compose.onNodeWithText("Ciemny").performClick()
+        compose.runOnIdle { assertNull(model.darkTheme) }
+        compose.onNodeWithText("Anuluj").performClick()
+        compose.runOnIdle { assertNull(model.darkTheme) }
+
+        compose.onNodeWithText("Motyw aplikacji").performClick()
+        compose.onNodeWithText("Ciemny").performClick()
+        compose.onNodeWithText("Zapisz").performClick()
+        compose.onNodeWithText("Ustawiony motyw: ciemny").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(true, model.darkTheme)
+            assertEquals(true, MainViewModel(app, SavedStateHandle()).darkTheme)
+        }
+
+        compose.onNodeWithText("Motyw aplikacji").performClick()
+        compose.onNodeWithText("Jasny").performClick()
+        compose.onNodeWithText("Zapisz").performClick()
+        compose.onNodeWithText("Ustawiony motyw: jasny").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(false, model.darkTheme)
+            assertEquals(false, MainViewModel(app, SavedStateHandle()).darkTheme)
+        }
     }
 
     @Test fun marksTheoryAsCompletedAndUpdatesStatistics() {

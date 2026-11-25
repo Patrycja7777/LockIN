@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -42,9 +45,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,6 +94,7 @@ fun LockInApp(model: MainViewModel) {
     val rows by model.items.collectAsStateWithLifecycle()
     val index by model.itemIndex.collectAsStateWithLifecycle()
     val attempts by model.attempts.collectAsStateWithLifecycle()
+    val darkTheme = model.darkTheme ?: isSystemInDarkTheme()
     val course = courses.firstOrNull { it.id == selectedCourseId }
     val snackbar = remember { SnackbarHostState() }
     var confirmation by remember { mutableStateOf<Confirmation?>(null) }
@@ -128,28 +129,40 @@ fun LockInApp(model: MainViewModel) {
         }
     }
 
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+    LockInTheme(darkTheme) {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = {
-                        Text(if (tab == "courses" && course != null) course.title else tabs.first { it.id == tab }.title,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    navigationIcon = {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    Column(
+                        Modifier.fillMaxWidth().statusBarsPadding()
+                            .padding(horizontal = 16.dp).padding(top = 32.dp),
+                    ) {
                         if (tab == "courses" && selectedCourseId.isNotBlank()) {
                             TextButton(onClick = { back() }, enabled = !model.busy) { Text("Wróć") }
                         }
-                    },
-                    actions = {
-                        if (tab == "courses") {
-                            TextButton(
-                                onClick = { picker.launch(arrayOf("*/*")) },
-                                enabled = !model.busy && model.exam == null && model.importRequest == null,
-                            ) { Text("Dodaj plik") }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                when {
+                                    tab == "courses" && course != null -> course.title
+                                    tab == "statistics" -> "Postęp kursów"
+                                    else -> tabs.first { it.id == tab }.title
+                                },
+                                modifier = Modifier.weight(1f),
+                                style = if (tab == "courses" && course != null) MaterialTheme.typography.headlineMedium
+                                    else MaterialTheme.typography.headlineLarge,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                            if (tab == "courses") {
+                                TextButton(
+                                    onClick = { picker.launch(arrayOf("*/*")) },
+                                    enabled = !model.busy && model.exam == null && model.importRequest == null,
+                                ) { Text("Dodaj plik") }
+                            }
                         }
-                    },
-                )
+                        Spacer(Modifier.height(20.dp))
+                        HorizontalDivider()
+                    }
+                }
             },
             bottomBar = {
                 Surface(tonalElevation = 2.dp) {
@@ -158,11 +171,11 @@ fun LockInApp(model: MainViewModel) {
                             TextButton(
                                 onClick = { model.selectTab(item.id) },
                                 enabled = !model.busy,
-                                modifier = Modifier.weight(1f).heightIn(min = 56.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 76.dp)
                                     .semantics { selected = item.id == tab },
-                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 12.dp),
                             ) {
-                                Text(item.title, fontSize = 11.sp, textAlign = TextAlign.Center,
+                                Text(item.title, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center,
                                     fontWeight = if (item.id == tab) FontWeight.Bold else FontWeight.Normal,
                                     maxLines = 2)
                             }
@@ -199,7 +212,7 @@ fun LockInApp(model: MainViewModel) {
                         }
                         "statistics" -> StatisticsScreen(courses, attempts, ::openCourse)
                         "calendar" -> Box(Modifier.fillMaxSize())
-                        "personalization" -> PersonalizationScreen()
+                        "personalization" -> PersonalizationScreen(darkTheme, model::setTheme)
                     }
                 }
             }
@@ -288,8 +301,11 @@ private fun CoursesScreen(courses: List<CourseSummary>, onOpen: (String) -> Unit
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         items(courses, key = { it.id }) { course ->
-            Column(Modifier.fillMaxWidth().clickable { onOpen(course.id) }.padding(vertical = 16.dp)) {
-                Text(course.title, style = MaterialTheme.typography.titleMedium)
+            Column(
+                Modifier.fillMaxWidth().clickable { onOpen(course.id) }.padding(vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(course.title, style = MaterialTheme.typography.headlineMedium)
                 Text(CourseKind.valueOf(course.kind).label())
                 Text("${course.percent()}% — zaliczone ${course.completed} z ${course.total}")
                 Text("Otwórz kurs", color = MaterialTheme.colorScheme.primary)
@@ -473,22 +489,82 @@ private fun ExamScreen(session: ExamSession, rows: List<ItemWithProgress>, model
 }
 
 @Composable
-private fun PersonalizationScreen() {
+private fun PersonalizationScreen(darkTheme: Boolean, onThemeSelected: (Boolean) -> Unit) {
+    var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Motyw aplikacji", style = MaterialTheme.typography.titleLarge)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {}, modifier = Modifier.weight(1f)) { Text("Tryb jasny") }
-            OutlinedButton(onClick = {}, modifier = Modifier.weight(1f)) { Text("Tryb ciemny") }
-        }
+        PersonalizationButton(
+            title = "Motyw aplikacji",
+            subtitle = "Ustawiony motyw: ${if (darkTheme) "ciemny" else "jasny"}",
+            onClick = { dialog = "theme" },
+        )
         HorizontalDivider()
-        Text("Kolor akcentów", style = MaterialTheme.typography.titleLarge)
-        OutlinedButton(onClick = {}, modifier = Modifier.fillMaxWidth()) {
-            Text("Wybierz kolor akcentów")
-        }
+        PersonalizationButton(
+            title = "Kolor akcentów",
+            subtitle = "Wybierz kolor akcentów",
+            onClick = { dialog = "accent" },
+        )
     }
+    when (dialog) {
+        "theme" -> ThemeDialog(
+            darkTheme = darkTheme,
+            onDismiss = { dialog = null },
+            onSave = { selectedDark -> onThemeSelected(selectedDark); dialog = null },
+        )
+        "accent" -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text("Kolor akcentów") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = true, onClick = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Fioletowy", color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            confirmButton = { TextButton(onClick = { dialog = null }) { Text("Zamknij") } },
+        )
+    }
+}
+
+@Composable
+private fun PersonalizationButton(title: String, subtitle: String, onClick: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(subtitle, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun ThemeDialog(darkTheme: Boolean, onDismiss: () -> Unit, onSave: (Boolean) -> Unit) {
+    var selectedDark by rememberSaveable(darkTheme) { mutableStateOf(darkTheme) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Motyw aplikacji") },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                listOf(false to "Jasny", true to "Ciemny").forEach { (dark, label) ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(
+                            selected = selectedDark == dark,
+                            onClick = { selectedDark = dark },
+                            role = Role.RadioButton,
+                        ).padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = selectedDark == dark, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(label)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(selectedDark) }) { Text("Zapisz") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
+    )
 }
 
 @Composable
@@ -496,13 +572,9 @@ private fun StatisticsScreen(courses: List<CourseSummary>, attempts: List<ExamAt
     if (courses.isEmpty()) { Text("Brak kursów do wyświetlenia statystyk.", Modifier.padding(16.dp)); return }
     val byId = remember(courses) { courses.associateBy { it.id } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Text("Postęp kursów", style = MaterialTheme.typography.titleLarge)
-            Text("Procent oznacza udział zaliczonych materiałów w kursie.")
-        }
         items(courses, key = { it.id }) { course ->
-            Column(Modifier.fillMaxWidth().clickable { onOpen(course.id) }.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(course.title, style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.fillMaxWidth().clickable { onOpen(course.id) }.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(course.title, style = MaterialTheme.typography.headlineMedium)
                 Text("${course.percent()}% — ${course.stage()}")
                 LinearProgressIndicator(progress = { course.percent() / 100f }, modifier = Modifier.fillMaxWidth())
                 Text("Zaliczone materiały: ${course.completed}/${course.total}")
@@ -513,7 +585,7 @@ private fun StatisticsScreen(courses: List<CourseSummary>, attempts: List<ExamAt
         if (attempts.isNotEmpty()) {
             item { Text("Ostatnie egzaminy", style = MaterialTheme.typography.titleLarge) }
             items(attempts, key = { "attempt-${it.id}" }) { attempt ->
-                Text(byId[attempt.courseId]?.title ?: "Kurs")
+                Text(byId[attempt.courseId]?.title ?: "Kurs", style = MaterialTheme.typography.titleMedium)
                 Text("${attempt.correct}/${attempt.total} • ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(attempt.finishedAt))}")
             }
         }

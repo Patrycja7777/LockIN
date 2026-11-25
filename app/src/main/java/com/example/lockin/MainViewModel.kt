@@ -1,6 +1,7 @@
 package com.example.lockin
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -33,7 +34,12 @@ data class ImportRequest(val uri: Uri, val fileName: String)
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
     private val repository = (application as LockInApplication).repository
+    private val preferences = application.getSharedPreferences("lockin_settings", Context.MODE_PRIVATE)
     private val importer = CourseImporter()
+    var darkTheme: Boolean? by mutableStateOf(
+        if (preferences.contains("dark_theme")) preferences.getBoolean("dark_theme", false) else null,
+    )
+        private set
     val selectedTab = saved.getStateFlow("tab", "courses")
     val selectedCourseId = saved.getStateFlow("courseId", "")
     val itemIndex = saved.getStateFlow("itemIndex", 0)
@@ -57,6 +63,11 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         private set
     var learningAnswers by mutableStateOf<Map<String, LearningAnswer>>(emptyMap())
         private set
+
+    fun setTheme(dark: Boolean) {
+        preferences.edit().putBoolean("dark_theme", dark).apply()
+        darkTheme = dark
+    }
 
     fun selectTab(tab: String) { if (!busy) saved["tab"] = tab }
     fun openCourse(id: String) {

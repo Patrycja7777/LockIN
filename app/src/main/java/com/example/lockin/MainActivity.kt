@@ -1,10 +1,14 @@
 package com.example.lockin
 
 import android.os.Bundle
+import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import com.example.lockin.ui.LockInApp
 
 class MainActivity : ComponentActivity() {
@@ -13,6 +17,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { LockInApp(model) }
+        setContent {
+            val darkTheme = model.darkTheme ?: isSystemInDarkTheme()
+            LaunchedEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { darkTheme },
+                    navigationBarStyle = SystemBarStyle.auto(
+                        Color.argb(230, 255, 251, 254), Color.argb(230, 29, 27, 32),
+                    ) { darkTheme },
+                )
+            }
+            LockInApp(model)
+        }
     }
 }
