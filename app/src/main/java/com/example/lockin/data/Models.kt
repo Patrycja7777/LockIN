@@ -11,7 +11,7 @@ enum class CourseKind {
     fun label(): String = when (this) {
         THEORY -> "Teoria do czytania"
         CODE -> "Kod"
-        QUIZ -> "Pytania ABCD"
+        QUIZ -> "Quiz"
     }
 }
 

@@ -102,7 +102,7 @@ class CourseImporter {
                 ext.isEmpty() || (kind == CourseKind.CODE && ext in sourceExtensions)) ->
                 readText(name, text, kind)
             else -> throw ImportException(
-                if (kind == CourseKind.QUIZ) "Pytania ABCD wymagają JSON, CSV, TSV albo ZIP z takimi plikami."
+                if (kind == CourseKind.QUIZ) "Quiz wymaga pliku JSON, CSV, TSV albo ZIP z takimi plikami."
                 else "Nieobsługiwany format .$ext. Użyj JSON, CSV, TSV, TXT, MD lub pliku z kodem.",
             )
         }
