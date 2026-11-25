@@ -80,8 +80,8 @@ import java.util.Date
 
 private data class Tab(val id: String, val title: String)
 private val tabs = listOf(
-    Tab("courses", "Kursy"), Tab("calendar", "Kalendarz"),
-    Tab("statistics", "Statystyki"), Tab("personalization", "Personalizacja"),
+    Tab("courses", "Kursy"), Tab("statistics", "Statystyki"),
+    Tab("calendar", "Kalendarz"), Tab("personalization", "Personalizacja"),
 )
 private data class Confirmation(val title: String, val text: String, val action: () -> Unit)
 
@@ -94,8 +94,11 @@ fun LockInApp(model: MainViewModel) {
     val rows by model.items.collectAsStateWithLifecycle()
     val index by model.itemIndex.collectAsStateWithLifecycle()
     val attempts by model.attempts.collectAsStateWithLifecycle()
+    val completedCourseIds by model.completedCourseIds.collectAsStateWithLifecycle()
     val darkTheme = model.darkTheme ?: isSystemInDarkTheme()
     val course = courses.firstOrNull { it.id == selectedCourseId }
+    val activeCourses = remember(courses) { courses.filterNot { it.archived } }
+    val completedCourse = courses.firstOrNull { it.id == completedCourseIds.firstOrNull() && !it.archived && it.isComplete() }
     val snackbar = remember { SnackbarHostState() }
     var confirmation by remember { mutableStateOf<Confirmation?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -129,7 +132,7 @@ fun LockInApp(model: MainViewModel) {
         }
     }
 
-    LockInTheme(darkTheme) {
+    LockInTheme(darkTheme, model.accentHex) {
         Scaffold(
             topBar = {
                 Surface(color = MaterialTheme.colorScheme.background) {
@@ -193,7 +196,7 @@ fun LockInApp(model: MainViewModel) {
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         "courses" -> when {
-                            selectedCourseId.isBlank() -> CoursesScreen(courses, ::openCourse)
+                            selectedCourseId.isBlank() -> CoursesScreen(activeCourses, ::openCourse)
                             course == null -> Text("Wczytywanie kursu…", Modifier.padding(16.dp))
                             model.exam != null -> ExamScreen(model.exam!!, rows, model)
                             else -> CourseScreen(
@@ -210,12 +213,21 @@ fun LockInApp(model: MainViewModel) {
                                 },
                             )
                         }
-                        "statistics" -> StatisticsScreen(courses, attempts, ::openCourse)
+                        "statistics" -> StatisticsScreen(courses, attempts, ::openCourse, model::restoreCourse)
                         "calendar" -> Box(Modifier.fillMaxSize())
-                        "personalization" -> PersonalizationScreen(darkTheme, model::setTheme)
+                        "personalization" -> PersonalizationScreen(darkTheme, model.accentHex, model::setTheme, model::setAccentColor)
                     }
                 }
             }
+        }
+
+        if (completedCourse != null && model.error == null && confirmation == null && model.importRequest == null && model.replacement == null) {
+            CourseCompletionDialog(
+                completedCourse, model.busy,
+                onReset = { model.resetCourse(completedCourse.id) },
+                onArchive = { model.archiveCourse(completedCourse.id) },
+                onKeep = { model.dismissCompletion(completedCourse.id) },
+            )
         }
 
         model.importRequest?.let { request ->
@@ -249,6 +261,24 @@ fun LockInApp(model: MainViewModel) {
             )
         }
     }
+}
+
+@Composable
+private fun CourseCompletionDialog(
+    course: CourseSummary, busy: Boolean, onReset: () -> Unit, onArchive: () -> Unit, onKeep: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!busy) onKeep() },
+        title = { Text("Kurs ukończony — 100%") },
+        text = { Text("Ukończono kurs „${course.title}”. Co chcesz zrobić? Archiwizacja zachowa postęp i wyniki egzaminów.") },
+        confirmButton = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onReset, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Zresetuj kurs") }
+                OutlinedButton(onClick = onArchive, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Zarchiwizuj kurs") }
+                TextButton(onClick = onKeep, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Nic nie rób") }
+            }
+        },
+    )
 }
 
 @Composable
@@ -301,17 +331,27 @@ private fun CoursesScreen(courses: List<CourseSummary>, onOpen: (String) -> Unit
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         items(courses, key = { it.id }) { course ->
-            Column(
-                Modifier.fillMaxWidth().clickable { onOpen(course.id) }.padding(vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(course.title, style = MaterialTheme.typography.headlineMedium)
-                Text(CourseKind.valueOf(course.kind).label())
-                Text("${course.percent()}% — zaliczone ${course.completed} z ${course.total}")
-                Text("Otwórz kurs", color = MaterialTheme.colorScheme.primary)
-            }
+            CourseSummaryRow(course, onOpen)
             HorizontalDivider()
         }
+    }
+}
+
+@Composable
+private fun CourseSummaryRow(course: CourseSummary, onOpen: (String) -> Unit, showStage: Boolean = false) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(course.id) }.padding(vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(course.title, style = MaterialTheme.typography.headlineMedium)
+            Text(CourseKind.valueOf(course.kind).label())
+            if (showStage) Text(course.stage())
+            Text("Zaliczone materiały: ${course.completed}/${course.total}")
+            Text(if (course.archived) "Zobacz kurs" else "Otwórz kurs", color = MaterialTheme.colorScheme.primary)
+        }
+        CourseProgressRing(course.percent())
     }
 }
 
@@ -332,7 +372,11 @@ private fun CourseScreen(
 
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("${kind.label()} • ${course.percent()}% • zaliczone ${course.completed}/${course.total}")
-        if (kind == CourseKind.QUIZ) {
+        if (course.archived) {
+            Text("Kurs w archiwum. Postęp i wyniki egzaminów zostały zachowane.")
+            OutlinedButton(onClick = { model.restoreCourse(course.id) }, enabled = !model.busy) { Text("Przywróć kurs") }
+        }
+        if (kind == CourseKind.QUIZ && !course.archived) {
             Text("Tryb nauki", style = MaterialTheme.typography.titleMedium)
             OutlinedButton(onClick = model::startExam, enabled = !model.busy) {
                 Text("Rozpocznij egzamin — liczba pytań: ${minOf(ExamSession.QUESTION_LIMIT, rows.size)}")
@@ -344,7 +388,9 @@ private fun CourseScreen(
         MaterialBody(content)
         Text(if (row.completed) "Status: zaliczone" else "Status: niezaliczone", fontWeight = FontWeight.Bold)
 
-        if (kind == CourseKind.QUIZ) {
+        if (course.archived) {
+            if (kind == CourseKind.QUIZ) AnswerExplanation(content)
+        } else if (kind == CourseKind.QUIZ) {
             LearningQuestion(row, content, model)
         } else {
             if (content.explanation.isNotBlank()) {
@@ -366,8 +412,8 @@ private fun CourseScreen(
             if (next >= 0) model.goToItem(next)
         }, enabled = rows.any { !it.completed }) { Text("Przejdź do pierwszego niezaliczonego") }
         Row {
-            TextButton(onClick = onReset) { Text("Wyzeruj postęp") }
-            TextButton(onClick = onDelete) { Text("Usuń kurs") }
+            if (!course.archived) TextButton(onClick = onReset, enabled = !model.busy) { Text("Wyzeruj postęp") }
+            TextButton(onClick = onDelete, enabled = !model.busy) { Text("Usuń kurs") }
         }
     }
 }
@@ -489,7 +535,9 @@ private fun ExamScreen(session: ExamSession, rows: List<ItemWithProgress>, model
 }
 
 @Composable
-private fun PersonalizationScreen(darkTheme: Boolean, onThemeSelected: (Boolean) -> Unit) {
+private fun PersonalizationScreen(
+    darkTheme: Boolean, accentHex: String, onThemeSelected: (Boolean) -> Unit, onAccentSelected: (String) -> Unit,
+) {
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -502,7 +550,7 @@ private fun PersonalizationScreen(darkTheme: Boolean, onThemeSelected: (Boolean)
         HorizontalDivider()
         PersonalizationButton(
             title = "Kolor akcentów",
-            subtitle = "Wybierz kolor akcentów",
+            subtitle = "Wybrany kolor: $accentHex",
             onClick = { dialog = "accent" },
         )
     }
@@ -512,17 +560,10 @@ private fun PersonalizationScreen(darkTheme: Boolean, onThemeSelected: (Boolean)
             onDismiss = { dialog = null },
             onSave = { selectedDark -> onThemeSelected(selectedDark); dialog = null },
         )
-        "accent" -> AlertDialog(
-            onDismissRequest = { dialog = null },
-            title = { Text("Kolor akcentów") },
-            text = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = true, onClick = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Fioletowy", color = MaterialTheme.colorScheme.primary)
-                }
-            },
-            confirmButton = { TextButton(onClick = { dialog = null }) { Text("Zamknij") } },
+        "accent" -> AccentColorDialog(
+            accentHex = accentHex,
+            onDismiss = { dialog = null },
+            onSave = { hex -> onAccentSelected(hex); dialog = null },
         )
     }
 }
@@ -568,19 +609,40 @@ private fun ThemeDialog(darkTheme: Boolean, onDismiss: () -> Unit, onSave: (Bool
 }
 
 @Composable
-private fun StatisticsScreen(courses: List<CourseSummary>, attempts: List<ExamAttemptEntity>, onOpen: (String) -> Unit) {
-    if (courses.isEmpty()) { Text("Brak kursów do wyświetlenia statystyk.", Modifier.padding(16.dp)); return }
+private fun StatisticsScreen(
+    courses: List<CourseSummary>, attempts: List<ExamAttemptEntity>, onOpen: (String) -> Unit, onRestore: (String) -> Unit,
+) {
     val byId = remember(courses) { courses.associateBy { it.id } }
+    val active = remember(courses) { courses.filterNot { it.archived } }
+    val archived = remember(courses) { courses.filter { it.archived } }
+    var archiveExpanded by rememberSaveable { mutableStateOf(true) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(courses, key = { it.id }) { course ->
-            Column(Modifier.fillMaxWidth().clickable { onOpen(course.id) }.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(course.title, style = MaterialTheme.typography.headlineMedium)
-                Text("${course.percent()}% — ${course.stage()}")
-                LinearProgressIndicator(progress = { course.percent() / 100f }, modifier = Modifier.fillMaxWidth())
-                Text("Zaliczone materiały: ${course.completed}/${course.total}")
-                Text(CourseKind.valueOf(course.kind).label(), style = MaterialTheme.typography.bodySmall)
+        item {
+            Text("Aktualne kursy", style = MaterialTheme.typography.titleLarge)
+            if (active.isEmpty()) {
+                Text(if (courses.isEmpty()) "Brak kursów do wyświetlenia statystyk." else "Brak aktualnych kursów.")
             }
+        }
+        items(active, key = { it.id }) { course ->
+            CourseSummaryRow(course, onOpen, showStage = true)
             HorizontalDivider()
+        }
+        item {
+            HorizontalDivider()
+            TextButton(onClick = { archiveExpanded = !archiveExpanded }, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Archiwum (${archived.size})", style = MaterialTheme.typography.titleLarge)
+                    Text(if (archiveExpanded) "Zwiń" else "Rozwiń")
+                }
+            }
+        }
+        if (archiveExpanded) {
+            if (archived.isEmpty()) item { Text("Nie ma zarchiwizowanych kursów.") }
+            items(archived, key = { "archive-${it.id}" }) { course ->
+                CourseSummaryRow(course, onOpen, showStage = true)
+                TextButton(onClick = { onRestore(course.id) }) { Text("Przywróć kurs") }
+                HorizontalDivider()
+            }
         }
         if (attempts.isNotEmpty()) {
             item { Text("Ostatnie egzaminy", style = MaterialTheme.typography.titleLarge) }

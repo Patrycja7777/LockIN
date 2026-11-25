@@ -12,7 +12,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.example.lockin.data.ContentCodec
+import com.example.lockin.data.AccentColor
 import com.example.lockin.data.CourseKind
+import com.example.lockin.data.CourseSummary
 import com.example.lockin.data.ExamSession
 import com.example.lockin.data.ImportedCourse
 import com.example.lockin.data.LearningAnswer
@@ -40,9 +42,14 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         if (preferences.contains("dark_theme")) preferences.getBoolean("dark_theme", false) else null,
     )
         private set
+    var accentHex by mutableStateOf(
+        AccentColor.normalize(preferences.getString("accent_color", null).orEmpty()) ?: AccentColor.DEFAULT,
+    )
+        private set
     val selectedTab = saved.getStateFlow("tab", "courses")
     val selectedCourseId = saved.getStateFlow("courseId", "")
     val itemIndex = saved.getStateFlow("itemIndex", 0)
+    val completedCourseIds = saved.getStateFlow("completedCourseIds", emptyList<String>())
     val courses = repository.observeCourses().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val attempts = repository.observeAttempts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val items = selectedCourseId.flatMapLatest { id ->
@@ -69,6 +76,21 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         darkTheme = dark
     }
 
+    fun setAccentColor(value: String) {
+        val normalized = AccentColor.normalize(value) ?: return
+        preferences.edit().putString("accent_color", normalized).apply()
+        accentHex = normalized
+    }
+
+    private fun offerCompletion(course: CourseSummary?) {
+        course ?: return
+        saved["completedCourseIds"] = (completedCourseIds.value + course.id).distinct()
+    }
+
+    fun dismissCompletion(id: String) {
+        saved["completedCourseIds"] = completedCourseIds.value - id
+    }
+
     fun selectTab(tab: String) { if (!busy) saved["tab"] = tab }
     fun openCourse(id: String) {
         if (busy) return
@@ -82,6 +104,9 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
     }
     fun closeCourse() {
         if (busy) return
+        clearCourseSelection()
+    }
+    private fun clearCourseSelection() {
         updateExam(null)
         learningAnswers = emptyMap()
         saved["courseId"] = ""
@@ -163,7 +188,8 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
     }
 
     fun markCompleted(itemId: String, completed: Boolean) = viewModelScope.launch {
-        try { repository.markCompleted(itemId, completed) }
+        if (busy) return@launch
+        try { offerCompletion(repository.markCompleted(itemId, completed)) }
         catch (failure: Exception) { report(failure) }
     }
 
@@ -191,27 +217,61 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         ?.let { ContentCodec.decode(it.item.contentJson) }
         ?.takeIf { it.options.isNotEmpty() && it.correctIds.isNotEmpty() }
 
-    fun resetCourse(id: String) = viewModelScope.launch {
-        try {
-            repository.resetProgress(id)
-            if (selectedCourseId.value == id) learningAnswers = emptyMap()
-            message = "Wyzerowano postęp kursu."
-        } catch (failure: Exception) { report(failure) }
+    fun resetCourse(id: String) {
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                repository.resetProgress(id)
+                dismissCompletion(id)
+                if (selectedCourseId.value == id) {
+                    updateExam(null)
+                    learningAnswers = emptyMap()
+                    saved["itemIndex"] = 0
+                }
+                message = "Wyzerowano postęp kursu."
+            } catch (failure: Exception) { report(failure) }
+            finally { busy = false }
+        }
     }
 
-    fun deleteCourse(id: String) = viewModelScope.launch {
-        try {
-            repository.deleteCourse(id)
-            if (selectedCourseId.value == id) closeCourse()
-            message = "Usunięto kurs."
-        } catch (failure: Exception) { report(failure) }
+    fun archiveCourse(id: String) = changeArchiveState(id, true)
+    fun restoreCourse(id: String) = changeArchiveState(id, false)
+
+    private fun changeArchiveState(id: String, archived: Boolean) {
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                repository.setArchived(id, archived)
+                dismissCompletion(id)
+                if (archived && selectedCourseId.value == id) clearCourseSelection()
+                message = if (archived) "Przeniesiono kurs do archiwum. Postęp został zachowany."
+                    else "Przywrócono kurs z archiwum."
+            } catch (failure: Exception) { report(failure) }
+            finally { busy = false }
+        }
+    }
+
+    fun deleteCourse(id: String) {
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                repository.deleteCourse(id)
+                dismissCompletion(id)
+                if (selectedCourseId.value == id) clearCourseSelection()
+                message = "Usunięto kurs."
+            } catch (failure: Exception) { report(failure) }
+            finally { busy = false }
+        }
     }
 
     fun startExam() {
         val available = items.value
         val courseId = selectedCourseId.value
         if (busy || available.isEmpty() || available.any { it.item.courseId != courseId }) return
-        if (courses.value.none { it.id == courseId && it.kind == CourseKind.QUIZ.name }) return
+        if (courses.value.none { it.id == courseId && it.kind == CourseKind.QUIZ.name && !it.archived }) return
         updateExam(ExamSession(courseId, available.map { it.item.id }.shuffled().take(ExamSession.QUESTION_LIMIT)))
     }
     fun closeExam() { if (!busy) updateExam(null) }
@@ -238,8 +298,9 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         busy = true
         viewModelScope.launch {
             try {
-                repository.finishExam(session.courseId, correct, session.itemIds.size)
+                val completedCourse = repository.finishExam(session.courseId, correct, session.itemIds.size)
                 updateExam(session.copy(finished = true, correct = correct.size))
+                offerCompletion(completedCourse)
             } catch (failure: Exception) { report(failure) }
             finally { busy = false }
         }

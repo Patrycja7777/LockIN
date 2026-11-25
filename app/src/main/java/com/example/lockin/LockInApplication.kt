@@ -7,7 +7,9 @@ import com.example.lockin.data.CourseRepository
 
 class LockInApplication : Application() {
     val database: LockInDatabase by lazy {
-        Room.databaseBuilder(this, LockInDatabase::class.java, "lockin.db").build()
+        Room.databaseBuilder(this, LockInDatabase::class.java, "lockin.db")
+            .addMigrations(LockInDatabase.MIGRATION_1_2)
+            .build()
     }
     val repository: CourseRepository by lazy { CourseRepository(database) }
 }

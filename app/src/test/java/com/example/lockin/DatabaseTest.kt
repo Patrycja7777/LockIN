@@ -11,6 +11,10 @@ import com.example.lockin.importer.CourseImporter
 import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import com.example.lockin.data.ContentCodec
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -28,7 +32,8 @@ class DatabaseTest {
     private val name = "test-${UUID.randomUUID()}.db"
     private val importer = CourseImporter()
     private fun open() {
-        database = Room.databaseBuilder(context, LockInDatabase::class.java, name).build()
+        database = Room.databaseBuilder(context, LockInDatabase::class.java, name)
+            .addMigrations(LockInDatabase.MIGRATION_1_2).build()
         repository = CourseRepository(database)
     }
     private fun course(changed: Boolean = false, id: String = "test") = importer.import("teoria.json", """
@@ -83,5 +88,79 @@ class DatabaseTest {
         repository.deleteCourse(imported.id)
         assertTrue(repository.observeCourses().first().isEmpty())
         assertTrue(repository.observeAttempts().first().isEmpty())
+    }
+
+    @Test fun completionIsReportedOnlyWhenCrossingOneHundredPercent() = runBlocking {
+        val imported = course()
+        repository.importCourse(imported)
+        val items = repository.observeItems(imported.id).first()
+        items.dropLast(1).forEach { assertNull(repository.markCompleted(it.item.id, true)) }
+        val last = items.last().item.id
+        assertEquals(imported.id, repository.markCompleted(last, true)?.id)
+        assertNull(repository.markCompleted(last, true))
+        assertNull(repository.markCompleted(last, false))
+        assertNotNull(repository.markCompleted(last, true))
+        repository.resetProgress(imported.id)
+        assertEquals(0, repository.observeCourses().first().single().percent())
+        items.dropLast(1).forEach { repository.markCompleted(it.item.id, true) }
+        assertNotNull(repository.markCompleted(last, true))
+    }
+
+    @Test fun examCanCompleteACourseAndArchivingPreservesProgressAndHistory() = runBlocking {
+        val imported = course()
+        repository.importCourse(imported)
+        val ids = repository.observeItems(imported.id).first().map { it.item.id }.toSet()
+        assertNotNull(repository.finishExam(imported.id, ids, ids.size))
+        assertNull(repository.finishExam(imported.id, ids, ids.size))
+        repository.setArchived(imported.id, true)
+        database.close(); open()
+        val archived = repository.observeCourses().first().single()
+        assertTrue(archived.archived)
+        assertEquals(100, archived.percent())
+        assertEquals(2, repository.observeAttempts().first().size)
+        assertNull(repository.markCompleted(ids.first(), false))
+        assertEquals(100, repository.observeCourses().first().single().percent())
+
+        // Importing the same materials must not silently remove a course from the archive.
+        repository.importCourse(imported)
+        assertTrue(repository.observeCourses().first().single().archived)
+        assertEquals(100, repository.observeCourses().first().single().percent())
+        repository.setArchived(imported.id, false)
+        assertFalse(repository.observeCourses().first().single().archived)
+        assertEquals(100, repository.observeCourses().first().single().percent())
+    }
+
+    @Test fun migrationFromVersionOnePreservesCoursesProgressAndExamAttempts() = runBlocking {
+        database.close()
+        context.deleteDatabase(name)
+        val stream = requireNotNull(javaClass.classLoader?.getResourceAsStream("com.example.lockin.data.LockInDatabase/1.json"))
+        val schema = ContentCodec.json.parseToJsonElement(stream.bufferedReader().use { it.readText() })
+            .jsonObject.getValue("database").jsonObject
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { legacy ->
+            schema.getValue("entities").jsonArray.forEach { value ->
+                val entity = value.jsonObject
+                val table = entity.getValue("tableName").jsonPrimitive.content
+                legacy.execSQL(entity.getValue("createSql").jsonPrimitive.content.replace("\${TABLE_NAME}", table))
+                entity["indices"]?.jsonArray?.forEach { index ->
+                    legacy.execSQL(index.jsonObject.getValue("createSql").jsonPrimitive.content.replace("\${TABLE_NAME}", table))
+                }
+            }
+            schema.getValue("setupQueries").jsonArray.forEach { legacy.execSQL(it.jsonPrimitive.content) }
+            legacy.execSQL("INSERT INTO courses VALUES ('legacy', 'Stary kurs', 'THEORY', 'kurs.json', 1)")
+            legacy.execSQL("INSERT INTO items VALUES ('legacy::1', 'legacy', '1', 0, '{}')")
+            legacy.execSQL("INSERT INTO progress VALUES ('legacy::1', 1, 1)")
+            legacy.execSQL("INSERT INTO exam_attempts VALUES (1, 'legacy', 1, 1, 1)")
+            legacy.version = 1
+        }
+        open()
+        val summary = repository.observeCourses().first().single()
+        assertEquals("Stary kurs", summary.title)
+        assertFalse(summary.archived)
+        assertEquals(100, summary.percent())
+        assertEquals(1, repository.observeItems(summary.id).first().size)
+        assertEquals(1, repository.observeAttempts().first().single().correct)
+        repository.setArchived(summary.id, true)
+        database.close(); open()
+        assertTrue(repository.observeCourses().first().single().archived)
     }
 }

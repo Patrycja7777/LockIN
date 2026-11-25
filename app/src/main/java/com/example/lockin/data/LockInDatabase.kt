@@ -12,6 +12,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "courses")
@@ -21,6 +23,7 @@ data class CourseEntity(
     val kind: String,
     val sourceName: String,
     val importedAt: Long,
+    @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
 )
 
 @Entity(
@@ -80,11 +83,13 @@ data class CourseSummary(
     val sourceName: String,
     val total: Int,
     val completed: Int,
+    val archived: Boolean = false,
 ) {
-    fun percent(): Int = if (total == 0) 0 else (completed * 100 / total).coerceIn(0, 100)
+    fun percent(): Int = if (total <= 0) 0 else (completed.toLong() * 100 / total).toInt().coerceIn(0, 100)
+    fun isComplete(): Boolean = total > 0 && completed >= total
     fun stage(): String = when {
         completed == 0 -> "Nierozpoczęty"
-        completed >= total -> "Ukończony"
+        isComplete() -> "Ukończony"
         else -> "W trakcie"
     }
 }
@@ -92,7 +97,7 @@ data class CourseSummary(
 @Dao
 interface CourseDao {
     @Query("""
-        SELECT c.id, c.title, c.kind, c.sourceName, COUNT(i.id) AS total,
+        SELECT c.id, c.title, c.kind, c.sourceName, c.archived, COUNT(i.id) AS total,
                COALESCE(SUM(CASE WHEN p.completed = 1 THEN 1 ELSE 0 END), 0) AS completed
         FROM courses c
         LEFT JOIN items i ON i.courseId = c.id
@@ -101,6 +106,20 @@ interface CourseDao {
         ORDER BY c.title COLLATE NOCASE
     """)
     fun observeCourses(): Flow<List<CourseSummary>>
+
+    @Query("""
+        SELECT c.id, c.title, c.kind, c.sourceName, c.archived, COUNT(i.id) AS total,
+               COALESCE(SUM(CASE WHEN p.completed = 1 THEN 1 ELSE 0 END), 0) AS completed
+        FROM courses c
+        LEFT JOIN items i ON i.courseId = c.id
+        LEFT JOIN progress p ON p.itemId = i.id
+        WHERE c.id = :courseId
+        GROUP BY c.id
+    """)
+    suspend fun getCourseSummary(courseId: String): CourseSummary?
+
+    @Query("SELECT courseId FROM items WHERE id = :itemId")
+    suspend fun findItemCourseId(itemId: String): String?
 
     @Query("SELECT * FROM courses WHERE id = :id")
     suspend fun findCourse(id: String): CourseEntity?
@@ -142,6 +161,9 @@ interface CourseDao {
     @Query("DELETE FROM progress WHERE itemId IN (SELECT id FROM items WHERE courseId = :courseId)")
     suspend fun resetProgress(courseId: String)
 
+    @Query("UPDATE courses SET archived = :archived WHERE id = :courseId")
+    suspend fun setArchived(courseId: String, archived: Boolean)
+
     @Query("DELETE FROM courses WHERE id = :courseId")
     suspend fun deleteCourse(courseId: String)
 
@@ -154,9 +176,17 @@ interface CourseDao {
 
 @Database(
     entities = [CourseEntity::class, ItemEntity::class, ProgressEntity::class, ExamAttemptEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class LockInDatabase : RoomDatabase() {
     abstract fun courseDao(): CourseDao
+
+    companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE courses ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+    }
 }

@@ -7,9 +7,11 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.example.lockin.data.CourseKind
@@ -23,6 +25,7 @@ import com.example.lockin.importer.CourseImporter
 import com.example.lockin.ui.LockInApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Before
@@ -57,14 +60,16 @@ class AppScreenTest {
         compose.onNodeWithText("Personalizacja").performClick()
         compose.onAllNodesWithText("Personalizacja").assertCountEquals(2)
         compose.onNodeWithText("Motyw aplikacji").assertIsDisplayed()
-        compose.onNodeWithText("Wybierz kolor akcentów").assertIsDisplayed()
+        compose.onNodeWithText("Wybrany kolor: #6750A4").assertIsDisplayed()
         compose.onNodeWithText("Jasny").assertDoesNotExist()
         compose.onNodeWithText("Ciemny").assertDoesNotExist()
-        compose.onNodeWithText("Wybierz kolor akcentów").performClick()
-        compose.onNodeWithText("Fioletowy").assertIsDisplayed()
-        compose.onNodeWithText("Zamknij").performClick()
+        compose.onNodeWithText("Kolor akcentów").performClick()
+        compose.onNodeWithContentDescription("Koło kolorów").assertIsDisplayed()
+        compose.onNodeWithText("Kod HEX").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Anuluj").performClick()
         compose.onNodeWithText("Statystyki").performClick()
         compose.onNodeWithText("Brak kursów do wyświetlenia statystyk.").assertIsDisplayed()
+        compose.onNodeWithText("Nie ma zarchiwizowanych kursów.").assertIsDisplayed()
         compose.onNodeWithText("Kursy").performClick()
         compose.onNodeWithText("Dodaj plik").assertIsDisplayed()
     }
@@ -113,7 +118,8 @@ class AppScreenTest {
         compose.onNodeWithText("Oznacz jako przerobione").performScrollTo().performClick()
         compose.waitUntil(10_000) { ShadowLooper.idleMainLooper(); model.courses.value.first().completed == 1 }
         compose.onNodeWithText("Statystyki").performClick()
-        compose.onNodeWithText("50% — W trakcie").assertIsDisplayed()
+        compose.onNodeWithText("W trakcie").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Postęp kursu: 50%", useUnmergedTree = true).assertIsDisplayed()
         runBlocking { app.repository.deleteCourse(imported.id) }
     }
 
@@ -220,6 +226,122 @@ class AppScreenTest {
         val completed = MainViewModel(app, completedSaved).exam!!
         assertEquals(50, completed.itemIds.size)
         assertEquals(40, completed.correct)
+    }
+
+    @Test fun statisticsPrecedesCalendarAndEachCourseHasItsOwnRingOnBothScreens() {
+        val first = addQuiz("rings-first", 2)
+        addQuiz("rings-second", 3)
+        runBlocking {
+            val item = app.repository.observeItems(first.id).first().first().item
+            app.repository.markCompleted(item.id, true)
+        }
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.size == 2 }
+        val statistics = compose.onNodeWithText("Statystyki").fetchSemanticsNode().boundsInRoot.left
+        val calendar = compose.onNodeWithText("Kalendarz").fetchSemanticsNode().boundsInRoot.left
+        assertTrue(statistics < calendar)
+        compose.onNodeWithContentDescription("Postęp kursu: 50%", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Postęp kursu: 0%", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Statystyki").performClick()
+        compose.onNodeWithContentDescription("Postęp kursu: 50%", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Postęp kursu: 0%", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun arbitraryAccentIsAppliedOnlyAfterSavingAndSurvivesANewViewModel() {
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        compose.onNodeWithText("Personalizacja").performClick()
+        compose.onNodeWithText("Kolor akcentów").performClick()
+        compose.onNodeWithText("Kod HEX").performScrollTo().performTextReplacement("#12abef")
+        compose.runOnIdle { assertEquals("#6750A4", model.accentHex) }
+        compose.onNodeWithText("Anuluj").performClick()
+        compose.runOnIdle { assertEquals("#6750A4", model.accentHex) }
+
+        compose.onNodeWithText("Kolor akcentów").performClick()
+        compose.onNodeWithText("Kod HEX").performScrollTo().performTextReplacement("#GG0000")
+        compose.onNodeWithText("Zapisz").assertIsNotEnabled()
+        compose.onNodeWithText("Kod HEX").performTextReplacement("#12abef")
+        compose.onNodeWithText("Zapisz").performClick()
+        compose.onNodeWithText("Wybrany kolor: #12ABEF").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals("#12ABEF", model.accentHex)
+            assertEquals("#12ABEF", MainViewModel(app, SavedStateHandle()).accentHex)
+        }
+    }
+
+    @Test fun keepingACompletedCourseDoesNotReopenTheQuestionOnTabChanges() {
+        val course = addTheory("keep-completed")
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.isNotEmpty() }
+        compose.onNodeWithText(course.title).performClick()
+        await { model.items.value.size == 1 }
+        compose.onNodeWithText("Oznacz jako przerobione").performScrollTo().performClick()
+        await { model.courses.value.single().percent() == 100 && model.completedCourseIds.value.isNotEmpty() }
+        compose.onNodeWithText("Kurs ukończony — 100%").assertIsDisplayed()
+        compose.onNodeWithText("Nic nie rób").performClick()
+        compose.onNodeWithText("Statystyki").performClick()
+        compose.onNodeWithContentDescription("Postęp kursu: 100%", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Kursy").performClick()
+        compose.onNodeWithText("Kurs ukończony — 100%").assertDoesNotExist()
+        assertFalse(model.courses.value.single().archived)
+        assertTrue(model.completedCourseIds.value.isEmpty())
+    }
+
+    @Test fun completedCourseCanBeArchivedAndRestoredWithItsProgress() {
+        val course = addTheory("archive-completed")
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.isNotEmpty() }
+        compose.onNodeWithText(course.title).performClick()
+        await { model.items.value.size == 1 }
+        compose.onNodeWithText("Oznacz jako przerobione").performScrollTo().performClick()
+        await { model.completedCourseIds.value.isNotEmpty() && model.courses.value.single().percent() == 100 }
+        compose.onNodeWithText("Zarchiwizuj kurs").performClick()
+        await { model.courses.value.single().archived && !model.busy && model.selectedCourseId.value.isEmpty() }
+        compose.onNodeWithText(course.title).assertDoesNotExist()
+        compose.onNodeWithText("Statystyki").performClick()
+        compose.onNodeWithText("Brak aktualnych kursów.").assertIsDisplayed()
+        compose.onNodeWithText("Archiwum (1)").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Postęp kursu: 100%", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Przywróć kurs").performScrollTo().performClick()
+        await { !model.courses.value.single().archived && !model.busy }
+        assertEquals(100, model.courses.value.single().percent())
+        compose.onNodeWithText("Kurs ukończony — 100%").assertDoesNotExist()
+        compose.onNodeWithText("Kursy").performClick()
+        compose.onNodeWithText(course.title).assertIsDisplayed()
+    }
+
+    @Test fun completingAnExamOffersAResetAndClearsTheFinishedSession() {
+        val course = addQuiz("reset-completed-exam", 2)
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.isNotEmpty() }
+        compose.onNodeWithText(course.title).performClick()
+        await { model.items.value.size == 2 }
+        compose.runOnIdle {
+            model.startExam()
+            model.exam!!.itemIds.forEach { model.setExamAnswer(it, listOf("A")) }
+            model.finishExam()
+        }
+        await { model.exam?.finished == true && !model.busy && model.courses.value.single().percent() == 100 }
+        compose.onNodeWithText("Kurs ukończony — 100%").assertIsDisplayed()
+        compose.onNodeWithText("Zresetuj kurs").performClick()
+        await { model.courses.value.single().percent() == 0 && !model.busy }
+        assertNull(model.exam)
+        assertTrue(model.learningAnswers.isEmpty())
+        assertTrue(model.completedCourseIds.value.isEmpty())
+        assertEquals(0, model.itemIndex.value)
+        assertEquals(1, runBlocking { app.repository.observeAttempts().first().size })
+    }
+
+    private fun addTheory(id: String): ImportedCourse {
+        val course = CourseImporter().import("$id.json", """
+            {"id":"$id","title":"Teoria $id","items":[{"id":"one","text":"Materiał do przeczytania."}]}
+        """.trimIndent().toByteArray(), CourseKind.THEORY)
+        runBlocking { app.repository.importCourse(course) }
+        return course
     }
 
     private fun await(condition: () -> Boolean) {

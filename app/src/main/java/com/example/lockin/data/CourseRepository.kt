@@ -34,19 +34,29 @@ class CourseRepository(private val database: LockInDatabase) {
         dao.saveProgress(retained)
     }
 
-    suspend fun markCompleted(itemId: String, completed: Boolean) =
+    /** Return a newly completed course only on the transition to 100%, inside the same transaction. */
+    suspend fun markCompleted(itemId: String, completed: Boolean): CourseSummary? = database.withTransaction {
+        val courseId = dao.findItemCourseId(itemId) ?: return@withTransaction null
+        val before = dao.getCourseSummary(courseId) ?: return@withTransaction null
+        if (before.archived) return@withTransaction null
         dao.saveProgress(ProgressEntity(itemId, completed, System.currentTimeMillis()))
+        dao.getCourseSummary(courseId)?.takeIf { !before.isComplete() && it.isComplete() }
+    }
 
     suspend fun resetProgress(courseId: String) = dao.resetProgress(courseId)
+    suspend fun setArchived(courseId: String, archived: Boolean) = dao.setArchived(courseId, archived)
     suspend fun deleteCourse(courseId: String) = dao.deleteCourse(courseId)
 
     /** Learning progress grows only for correct answers, after the exam is submitted. */
-    suspend fun finishExam(courseId: String, correctItemIds: Set<String>, total: Int) =
+    suspend fun finishExam(courseId: String, correctItemIds: Set<String>, total: Int): CourseSummary? =
         database.withTransaction {
+            val before = dao.getCourseSummary(courseId) ?: return@withTransaction null
+            check(!before.archived) { "Przywróć kurs z archiwum przed rozpoczęciem egzaminu." }
             val now = System.currentTimeMillis()
             dao.saveProgress(correctItemIds.map { ProgressEntity(it, true, now) })
             dao.insertAttempt(ExamAttemptEntity(
                 courseId = courseId, correct = correctItemIds.size, total = total, finishedAt = now,
             ))
+            dao.getCourseSummary(courseId)?.takeIf { !before.isComplete() && it.isComplete() }
         }
 }
