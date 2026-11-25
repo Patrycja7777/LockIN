@@ -1,0 +1,5 @@
+﻿id;question;A;B;C;D;correct;explanation
+csv1;Ile bitów ma adres IPv4?;16;32;64;128;B;Poprawna odpowiedź: 32 bity.
+csv2;Które z poniższych są protokołami warstwy transportowej?;TCP;UDP;Ethernet;ARP;A|B;W tym zestawie poprawne są TCP i UDP.
+csv3;"Co wypisze kod?
+print(""OK"")";OK;Błąd;Nic;0;A;Cudzysłowy i wielowierszowe pola CSV są obsługiwane.

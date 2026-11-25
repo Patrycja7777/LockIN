@@ -1,0 +1,13 @@
+package com.example.lockin
+
+import android.app.Application
+import androidx.room.Room
+import com.example.lockin.data.LockInDatabase
+import com.example.lockin.data.CourseRepository
+
+class LockInApplication : Application() {
+    val database: LockInDatabase by lazy {
+        Room.databaseBuilder(this, LockInDatabase::class.java, "lockin.db").build()
+    }
+    val repository: CourseRepository by lazy { CourseRepository(database) }
+}

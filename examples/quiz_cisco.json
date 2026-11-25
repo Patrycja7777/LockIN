@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "id": "demo-cisco-podstawy",
+  "title": "Cisco — podstawy (przykład)",
+  "items": [
+    {
+      "id": "q1",
+      "question": "Ile bitów ma adres IPv4?",
+      "options": [
+        "16",
+        "32",
+        "64",
+        "128"
+      ],
+      "correct": [
+        "B"
+      ],
+      "explanation": "Adres IPv4 ma 32 bity, zwykle zapisywane jako cztery oktety."
+    },
+    {
+      "id": "q2",
+      "question": "Jakie zadanie wykonuje router?",
+      "options": [
+        "Łączy wyłącznie urządzenia Bluetooth",
+        "Przekazuje pakiety między sieciami",
+        "Przechowuje hasła wszystkich użytkowników",
+        "Zastępuje pamięć RAM"
+      ],
+      "correct": [
+        "B"
+      ],
+      "explanation": "Router przekazuje pakiety między sieciami zgodnie z tablicą routingu."
+    },
+    {
+      "id": "q3",
+      "question": "Która flaga TCP służy do rozpoczęcia ustanawiania połączenia?",
+      "options": [
+        "SYN",
+        "FIN",
+        "RST",
+        "URG"
+      ],
+      "correct": [
+        "A"
+      ],
+      "explanation": "Klient rozpoczyna typowe uzgadnianie TCP segmentem z ustawioną flagą SYN."
+    },
+    {
+      "id": "q4",
+      "question": "Który protokół transportowy jest bezpołączeniowy?",
+      "options": [
+        "TCP",
+        "UDP",
+        "HTTP",
+        "SSH"
+      ],
+      "correct": [
+        "B"
+      ],
+      "explanation": "UDP nie ustanawia połączenia przed wysłaniem datagramów."
+    },
+    {
+      "id": "q5",
+      "question": "Wskaż prywatne zakresy IPv4 według RFC 1918.",
+      "options": [
+        "10.0.0.0/8",
+        "8.8.8.0/24",
+        "172.16.0.0/12",
+        "192.168.0.0/16"
+      ],
+      "correct": [
+        "A",
+        "C",
+        "D"
+      ],
+      "explanation": "RFC 1918 definiuje zakresy 10.0.0.0/8, 172.16.0.0/12 i 192.168.0.0/16."
+    },
+    {
+      "id": "q6",
+      "question": "Ile wszystkich adresów IPv4 zawiera podsieć z prefiksem /24?",
+      "options": [
+        "24",
+        "128",
+        "254",
+        "256"
+      ],
+      "correct": [
+        "D"
+      ],
+      "explanation": "Pozostaje 8 bitów adresu: 2 do potęgi 8 to 256. Pytanie dotyczy wszystkich adresów, a nie wyłącznie adresów hostów."
+    },
+    {
+      "id": "q7",
+      "question": "Na podstawie którego pola ramki Ethernet przełącznik uczy się adresów MAC?",
+      "options": [
+        "Źródłowego adresu MAC",
+        "Docelowego adresu MAC",
+        "Pola TTL",
+        "Numeru portu TCP"
+      ],
+      "correct": [
+        "A"
+      ],
+      "explanation": "Przełącznik zapisuje źródłowy adres MAC wraz z portem, na którym odebrał ramkę."
+    },
+    {
+      "id": "q8",
+      "question": "Ile bitów ma adres IPv6?",
+      "options": [
+        "32",
+        "48",
+        "64",
+        "128"
+      ],
+      "correct": [
+        "D"
+      ],
+      "explanation": "Adres IPv6 ma 128 bitów."
+    },
+    {
+      "id": "q9",
+      "question": "Do czego służy rekord DNS typu A?",
+      "options": [
+        "Do wskazania adresu IPv4 dla nazwy",
+        "Do wskazania wyłącznie adresu IPv6",
+        "Do ustawiania maski podsieci",
+        "Do szyfrowania pakietów"
+      ],
+      "correct": [
+        "A"
+      ],
+      "explanation": "Rekord A wiąże nazwę DNS z adresem IPv4. Dla IPv6 używa się rekordu AAAA."
+    },
+    {
+      "id": "q10",
+      "question": "Który protokół pozwala ustalić adres MAC odpowiadający adresowi IPv4 w lokalnym segmencie Ethernet?",
+      "options": [
+        "DNS",
+        "ARP",
+        "NTP",
+        "FTP"
+      ],
+      "correct": [
+        "B"
+      ],
+      "explanation": "ARP umożliwia odnalezienie adresu warstwy łącza dla adresu IPv4 w lokalnej sieci."
+    }
+  ]
+}

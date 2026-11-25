@@ -1,0 +1,214 @@
+package com.example.lockin
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import com.example.lockin.data.ContentCodec
+import com.example.lockin.data.CourseKind
+import com.example.lockin.data.ExamSession
+import com.example.lockin.data.ImportedCourse
+import com.example.lockin.data.ItemWithProgress
+import com.example.lockin.data.isCorrectAnswer
+import com.example.lockin.importer.CourseImporter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class ImportRequest(val uri: Uri, val fileName: String)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainViewModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
+    private val repository = (application as LockInApplication).repository
+    private val importer = CourseImporter()
+    val selectedTab = saved.getStateFlow("tab", "courses")
+    val selectedCourseId = saved.getStateFlow("courseId", "")
+    val itemIndex = saved.getStateFlow("itemIndex", 0)
+    val courses = repository.observeCourses().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val attempts = repository.observeAttempts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val items = selectedCourseId.flatMapLatest { id ->
+        if (id.isBlank()) flowOf(emptyList()) else repository.observeItems(id)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    var importRequest by mutableStateOf<ImportRequest?>(null)
+        private set
+    var replacement by mutableStateOf<ImportedCourse?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var message by mutableStateOf<String?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var exam by mutableStateOf<ExamSession?>(restoreExam())
+        private set
+
+    fun selectTab(tab: String) { if (!busy) saved["tab"] = tab }
+    fun openCourse(id: String) {
+        if (busy) return
+        if (selectedCourseId.value != id) { updateExam(null); saved["itemIndex"] = 0 }
+        saved["courseId"] = id
+        saved["tab"] = "courses"
+    }
+    fun closeCourse() {
+        if (busy) return
+        updateExam(null); saved["courseId"] = ""; saved["itemIndex"] = 0
+    }
+    fun goToItem(index: Int) { saved["itemIndex"] = index.coerceAtLeast(0) }
+    fun dismissError() { error = null }
+    fun consumeMessage() { message = null }
+
+    fun chooseFile(uri: Uri) = viewModelScope.launch {
+        try {
+            val resolver = getApplication<Application>().contentResolver
+            try { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            catch (_: SecurityException) { /* One-time access is enough for an immediate import. */ }
+            val fileName = withContext(Dispatchers.IO) {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "materialy"
+            }
+            importRequest = ImportRequest(uri, fileName)
+        } catch (failure: Exception) { report(failure) }
+    }
+
+    fun cancelImport() {
+        importRequest?.uri?.let { releaseFile(it) }
+        importRequest = null
+        replacement = null
+    }
+
+    fun importFile(kind: CourseKind, title: String) {
+        val request = importRequest ?: return
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    val resolver = getApplication<Application>().contentResolver
+                    val bytes = resolver.openInputStream(request.uri)?.use { stream ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = stream.read(buffer)
+                            if (count < 0) break
+                            require(output.size() + count <= CourseImporter.MAX_FILE_BYTES) { "Plik może mieć najwyżej 8 MB." }
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray()
+                    } ?: error("Nie można otworzyć wybranego pliku.")
+                    importer.import(request.fileName, bytes, kind, title)
+                }
+                importRequest = null
+                if (repository.findCourse(imported.id) != null) replacement = imported
+                else saveCourse(imported)
+            } catch (failure: Exception) { report(failure) }
+            finally { releaseFile(request.uri); busy = false }
+        }
+    }
+
+    fun confirmReplacement() {
+        val course = replacement ?: return
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            try { saveCourse(course); replacement = null }
+            catch (failure: Exception) { report(failure) }
+            finally { busy = false }
+        }
+    }
+
+    private suspend fun saveCourse(course: ImportedCourse) {
+        repository.importCourse(course)
+        updateExam(null)
+        saved["courseId"] = course.id
+        saved["tab"] = "courses"
+        saved["itemIndex"] = 0
+        message = "Zaimportowano: ${course.title} (${course.items.size} materiałów)." +
+            if (course.warnings.isEmpty()) "" else "\n${course.warnings.joinToString("\n")}"
+    }
+
+    fun markCompleted(itemId: String, completed: Boolean) = viewModelScope.launch {
+        try { repository.markCompleted(itemId, completed) }
+        catch (failure: Exception) { report(failure) }
+    }
+
+    fun resetCourse(id: String) = viewModelScope.launch {
+        try {
+            repository.resetProgress(id)
+            message = "Wyzerowano postęp kursu."
+        } catch (failure: Exception) { report(failure) }
+    }
+
+    fun deleteCourse(id: String) = viewModelScope.launch {
+        try {
+            repository.deleteCourse(id)
+            if (selectedCourseId.value == id) closeCourse()
+            message = "Usunięto kurs."
+        } catch (failure: Exception) { report(failure) }
+    }
+
+    fun startExam() {
+        if (busy || items.value.isEmpty()) return
+        updateExam(ExamSession(selectedCourseId.value, items.value.map { it.item.id }.shuffled().take(50)))
+    }
+    fun closeExam() { if (!busy) updateExam(null) }
+
+    fun setExamAnswer(itemId: String, answerIds: List<String>) {
+        val session = exam ?: return
+        if (session.finished || busy || itemId !in session.itemIds) return
+        updateExam(session.copy(answers = session.answers + (itemId to answerIds)))
+    }
+
+    fun goToExamItem(index: Int) {
+        val session = exam ?: return
+        updateExam(session.copy(index = index.coerceIn(0, session.itemIds.lastIndex.coerceAtLeast(0))))
+    }
+
+    fun finishExam() {
+        val session = exam ?: return
+        if (session.finished || busy) return
+        val byId = items.value.associateBy { it.item.id }
+        if (session.itemIds.any { it !in byId }) { error = "Nie udało się wczytać wszystkich pytań. Spróbuj ponownie."; return }
+        val correct = session.itemIds.filter { id ->
+            isCorrectAnswer(ContentCodec.decode(byId.getValue(id).item.contentJson), session.answers[id].orEmpty())
+        }.toSet()
+        busy = true
+        viewModelScope.launch {
+            try {
+                repository.finishExam(session.courseId, correct, session.itemIds.size)
+                updateExam(session.copy(finished = true, correct = correct.size))
+            } catch (failure: Exception) { report(failure) }
+            finally { busy = false }
+        }
+    }
+
+    private fun updateExam(value: ExamSession?) {
+        exam = value
+        saved["examJson"] = value?.let { ContentCodec.json.encodeToString(ExamSession.serializer(), it) }
+    }
+    private fun restoreExam(): ExamSession? = runCatching {
+        saved.get<String>("examJson")?.let { ContentCodec.json.decodeFromString(ExamSession.serializer(), it) }
+    }.getOrNull()
+
+    private fun releaseFile(uri: Uri) {
+        try { getApplication<Application>().contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        catch (_: SecurityException) { }
+    }
+    private fun report(failure: Exception) {
+        if (failure is CancellationException) throw failure
+        error = failure.message?.take(500) ?: "Wystąpił błąd. Spróbuj ponownie."
+    }
+}
