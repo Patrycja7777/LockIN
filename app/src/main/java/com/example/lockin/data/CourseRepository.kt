@@ -45,6 +45,17 @@ class CourseRepository(private val database: LockInDatabase) {
 
     suspend fun resetProgress(courseId: String) = dao.resetProgress(courseId)
     suspend fun setArchived(courseId: String, archived: Boolean) = dao.setArchived(courseId, archived)
+    suspend fun setCourseDeadlines(courseIds: List<String>, epochDay: Long?) = database.withTransaction {
+        val ids = courseIds.distinct()
+        require(ids.isNotEmpty()) { "Wybierz przynajmniej jeden kurs." }
+        if (epochDay != null) StudyDate.fromEpochDay(epochDay)
+        // Validate the entire selection before changing any course.
+        ids.forEach { id ->
+            val course = checkNotNull(dao.findCourse(id)) { "Wybrany kurs już nie istnieje." }
+            check(!course.archived) { "Przywróć kurs z archiwum przed zmianą terminu." }
+        }
+        ids.forEach { dao.setDeadline(it, epochDay) }
+    }
     suspend fun deleteCourse(courseId: String) = dao.deleteCourse(courseId)
 
     /** Learning progress grows only for correct answers, after the exam is submitted. */

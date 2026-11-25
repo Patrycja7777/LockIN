@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.lockin.data.CourseKind
 import com.example.lockin.data.CourseRepository
 import com.example.lockin.data.LockInDatabase
+import com.example.lockin.data.StudyDate
 import com.example.lockin.importer.CourseImporter
 import java.util.UUID
 import kotlinx.coroutines.flow.first
@@ -33,7 +34,7 @@ class DatabaseTest {
     private val importer = CourseImporter()
     private fun open() {
         database = Room.databaseBuilder(context, LockInDatabase::class.java, name)
-            .addMigrations(LockInDatabase.MIGRATION_1_2).build()
+            .addMigrations(LockInDatabase.MIGRATION_1_2, LockInDatabase.MIGRATION_2_3).build()
         repository = CourseRepository(database)
     }
     private fun course(changed: Boolean = false, id: String = "test") = importer.import("teoria.json", """
@@ -131,6 +132,76 @@ class DatabaseTest {
     }
 
     @Test fun migrationFromVersionOnePreservesCoursesProgressAndExamAttempts() = runBlocking {
+        createLegacyDatabase(1)
+        open()
+        val summary = repository.observeCourses().first().single()
+        assertEquals("Stary kurs", summary.title)
+        assertFalse(summary.archived)
+        assertNull(summary.deadlineEpochDay)
+        assertEquals(100, summary.percent())
+        assertEquals(1, repository.observeItems(summary.id).first().size)
+        assertEquals(1, repository.observeAttempts().first().single().correct)
+        repository.setArchived(summary.id, true)
+        database.close(); open()
+        assertTrue(repository.observeCourses().first().single().archived)
+    }
+
+    @Test fun migrationFromVersionTwoPreservesTheArchiveAndAddsAnEmptyDeadline() = runBlocking {
+        createLegacyDatabase(2)
+        open()
+        val summary = repository.observeCourses().first().single()
+        assertTrue(summary.archived)
+        assertNull(summary.deadlineEpochDay)
+        assertEquals(100, summary.percent())
+        assertEquals(1, repository.observeAttempts().first().size)
+        repository.setArchived(summary.id, false)
+        val date = StudyDate(2027, 5, 18).epochDay
+        repository.setCourseDeadlines(listOf(summary.id), date)
+        database.close(); open()
+        assertEquals(date, repository.observeCourses().first().single().deadlineEpochDay)
+    }
+
+    @Test fun multipleCoursesCanShareADeadlineAndEachCanBeRescheduledIndependently() = runBlocking {
+        val first = course(id = "scheduled-first")
+        val second = course(id = "scheduled-second")
+        repository.importCourse(first); repository.importCourse(second)
+        repository.markCompleted(repository.observeItems(first.id).first().first().item.id, true)
+        val original = StudyDate(2027, 3, 28).epochDay
+        val later = StudyDate(2027, 4, 2).epochDay
+        repository.setCourseDeadlines(listOf(first.id, second.id), original)
+        database.close(); open()
+        assertTrue(repository.observeCourses().first().all { it.deadlineEpochDay == original })
+        repository.setCourseDeadlines(listOf(first.id), later)
+        var rows = repository.observeCourses().first().associateBy { it.id }
+        assertEquals(later, rows.getValue(first.id).deadlineEpochDay)
+        assertEquals(original, rows.getValue(second.id).deadlineEpochDay)
+        assertEquals(10, rows.getValue(first.id).percent())
+        repository.importCourse(first)
+        assertEquals(later, repository.observeCourses().first().first { it.id == first.id }.deadlineEpochDay)
+        repository.setCourseDeadlines(listOf(first.id), null)
+        rows = repository.observeCourses().first().associateBy { it.id }
+        assertNull(rows.getValue(first.id).deadlineEpochDay)
+        assertEquals(original, rows.getValue(second.id).deadlineEpochDay)
+        assertEquals(10, rows.getValue(first.id).percent())
+        repository.setArchived(second.id, true)
+        repository.setArchived(second.id, false)
+        assertEquals(original, repository.observeCourses().first().first { it.id == second.id }.deadlineEpochDay)
+    }
+
+    @Test fun invalidOrArchivedSelectionsCannotPartiallyRescheduleOtherCourses() = runBlocking {
+        val first = course(id = "valid-course")
+        val archived = course(id = "archived-course")
+        repository.importCourse(first); repository.importCourse(archived)
+        repository.setArchived(archived.id, true)
+        val date = StudyDate(2027, 1, 2).epochDay
+        for (invalidId in listOf("missing-course", archived.id)) {
+            val failure = runCatching { repository.setCourseDeadlines(listOf(first.id, invalidId), date) }.exceptionOrNull()
+            assertTrue(failure is IllegalStateException)
+            assertNull(repository.observeCourses().first().first { it.id == first.id }.deadlineEpochDay)
+        }
+    }
+
+    private fun createLegacyDatabase(version: Int) {
         database.close()
         context.deleteDatabase(name)
         val stream = requireNotNull(javaClass.classLoader?.getResourceAsStream("com.example.lockin.data.LockInDatabase/1.json"))
@@ -150,17 +221,11 @@ class DatabaseTest {
             legacy.execSQL("INSERT INTO items VALUES ('legacy::1', 'legacy', '1', 0, '{}')")
             legacy.execSQL("INSERT INTO progress VALUES ('legacy::1', 1, 1)")
             legacy.execSQL("INSERT INTO exam_attempts VALUES (1, 'legacy', 1, 1, 1)")
-            legacy.version = 1
+            if (version == 2) {
+                legacy.execSQL("ALTER TABLE courses ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+                legacy.execSQL("UPDATE courses SET archived = 1 WHERE id = 'legacy'")
+            }
+            legacy.version = version
         }
-        open()
-        val summary = repository.observeCourses().first().single()
-        assertEquals("Stary kurs", summary.title)
-        assertFalse(summary.archived)
-        assertEquals(100, summary.percent())
-        assertEquals(1, repository.observeItems(summary.id).first().size)
-        assertEquals(1, repository.observeAttempts().first().single().correct)
-        repository.setArchived(summary.id, true)
-        database.close(); open()
-        assertTrue(repository.observeCourses().first().single().archived)
     }
 }

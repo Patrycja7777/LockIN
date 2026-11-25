@@ -16,8 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,11 +30,16 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -54,9 +59,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,14 +79,15 @@ import com.example.lockin.data.ExamSession
 import com.example.lockin.data.ItemWithProgress
 import com.example.lockin.data.LearningAnswer
 import com.example.lockin.data.LessonContent
+import com.example.lockin.data.StudyDate
 import com.example.lockin.data.isCorrectAnswer
 import java.text.DateFormat
 import java.util.Date
 
-private data class Tab(val id: String, val title: String)
+private data class Tab(val id: String, val title: String, val icon: ImageVector)
 private val tabs = listOf(
-    Tab("courses", "Kursy"), Tab("statistics", "Statystyki"),
-    Tab("calendar", "Kalendarz"), Tab("personalization", "Personalizacja"),
+    Tab("courses", "Kursy", LockInIcons.Courses), Tab("statistics", "Statystyki", LockInIcons.Statistics),
+    Tab("calendar", "Kalendarz", LockInIcons.Calendar), Tab("personalization", "Personalizacja", LockInIcons.Personalization),
 )
 private data class Confirmation(val title: String, val text: String, val action: () -> Unit)
 
@@ -95,6 +101,8 @@ fun LockInApp(model: MainViewModel) {
     val index by model.itemIndex.collectAsStateWithLifecycle()
     val attempts by model.attempts.collectAsStateWithLifecycle()
     val completedCourseIds by model.completedCourseIds.collectAsStateWithLifecycle()
+    val calendarDay by model.calendarDay.collectAsStateWithLifecycle()
+    val calendarMonth by model.calendarMonth.collectAsStateWithLifecycle()
     val darkTheme = model.darkTheme ?: isSystemInDarkTheme()
     val course = courses.firstOrNull { it.id == selectedCourseId }
     val activeCourses = remember(courses) { courses.filterNot { it.archived } }
@@ -141,7 +149,11 @@ fun LockInApp(model: MainViewModel) {
                             .padding(horizontal = 16.dp).padding(top = 32.dp),
                     ) {
                         if (tab == "courses" && selectedCourseId.isNotBlank()) {
-                            TextButton(onClick = { back() }, enabled = !model.busy) { Text("Wróć") }
+                            TextButton(onClick = { back() }, enabled = !model.busy) {
+                                Icon(LockInIcons.Previous, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Wróć")
+                            }
                         }
                         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -156,10 +168,20 @@ fun LockInApp(model: MainViewModel) {
                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                             )
                             if (tab == "courses") {
-                                TextButton(
+                                Button(
                                     onClick = { picker.launch(arrayOf("*/*")) },
                                     enabled = !model.busy && model.exam == null && model.importRequest == null,
-                                ) { Text("Dodaj plik") }
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(LockInIcons.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Dodaj plik", fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                         Spacer(Modifier.height(20.dp))
@@ -168,21 +190,23 @@ fun LockInApp(model: MainViewModel) {
                 }
             },
             bottomBar = {
-                Surface(tonalElevation = 2.dp) {
-                    Row(Modifier.fillMaxWidth().navigationBarsPadding()) {
-                        tabs.forEach { item ->
-                            TextButton(
-                                onClick = { model.selectTab(item.id) },
-                                enabled = !model.busy,
-                                modifier = Modifier.weight(1f).heightIn(min = 76.dp)
-                                    .semantics { selected = item.id == tab },
-                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 12.dp),
-                            ) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
+                    tabs.forEach { item ->
+                        NavigationBarItem(
+                            selected = item.id == tab, onClick = { model.selectTab(item.id) }, enabled = !model.busy,
+                            icon = { Icon(item.icon, contentDescription = null, modifier = Modifier.size(24.dp).testTag("tab-icon-${item.id}")) },
+                            label = {
                                 Text(item.title, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center,
-                                    fontWeight = if (item.id == tab) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 2)
-                            }
-                        }
+                                    fontWeight = if (item.id == tab) FontWeight.Bold else FontWeight.Normal, maxLines = 2)
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        )
                     }
                 }
             },
@@ -214,7 +238,10 @@ fun LockInApp(model: MainViewModel) {
                             )
                         }
                         "statistics" -> StatisticsScreen(courses, attempts, ::openCourse, model::restoreCourse)
-                        "calendar" -> Box(Modifier.fillMaxSize())
+                        "calendar" -> CalendarScreen(
+                            courses, calendarDay, calendarMonth, model.busy,
+                            model::selectCalendarDay, model::moveCalendarMonth, model::setCourseDeadlines, ::openCourse,
+                        )
                         "personalization" -> PersonalizationScreen(darkTheme, model.accentHex, model::setTheme, model::setAccentColor)
                     }
                 }
@@ -347,6 +374,7 @@ private fun CourseSummaryRow(course: CourseSummary, onOpen: (String) -> Unit, sh
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(course.title, style = MaterialTheme.typography.headlineMedium)
             Text(CourseKind.valueOf(course.kind).label())
+            course.deadlineEpochDay?.let { Text("Termin nauki: ${StudyDate.fromEpochDay(it).formatted()}") }
             if (showStage) Text(course.stage())
             Text("Zaliczone materiały: ${course.completed}/${course.total}")
             Text(if (course.archived) "Zobacz kurs" else "Otwórz kurs", color = MaterialTheme.colorScheme.primary)

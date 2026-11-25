@@ -19,6 +19,7 @@ import com.example.lockin.data.ExamSession
 import com.example.lockin.data.ImportedCourse
 import com.example.lockin.data.LearningAnswer
 import com.example.lockin.data.LessonContent
+import com.example.lockin.data.StudyDate
 import com.example.lockin.data.isCorrectAnswer
 import com.example.lockin.importer.CourseImporter
 import kotlinx.coroutines.CancellationException
@@ -50,6 +51,8 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
     val selectedCourseId = saved.getStateFlow("courseId", "")
     val itemIndex = saved.getStateFlow("itemIndex", 0)
     val completedCourseIds = saved.getStateFlow("completedCourseIds", emptyList<String>())
+    val calendarDay = saved.getStateFlow("calendarDay", StudyDate.today().epochDay)
+    val calendarMonth = saved.getStateFlow("calendarMonth", StudyDate.today().firstOfMonth().epochDay)
     val courses = repository.observeCourses().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val attempts = repository.observeAttempts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val items = selectedCourseId.flatMapLatest { id ->
@@ -92,6 +95,35 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
     }
 
     fun selectTab(tab: String) { if (!busy) saved["tab"] = tab }
+
+    fun selectCalendarDay(epochDay: Long) {
+        if (busy) return
+        val date = StudyDate.fromEpochDay(epochDay)
+        saved["calendarDay"] = date.epochDay
+        saved["calendarMonth"] = date.firstOfMonth().epochDay
+    }
+
+    fun moveCalendarMonth(amount: Int) {
+        if (busy) return
+        val month = StudyDate.fromEpochDay(calendarMonth.value).plusMonths(amount)
+        if (month.year !in 1900..2100) return
+        val selected = StudyDate.fromEpochDay(calendarDay.value)
+        selectCalendarDay(StudyDate(month.year, month.month, minOf(selected.day, month.daysInMonth)).epochDay)
+    }
+
+    fun setCourseDeadlines(courseIds: List<String>, epochDay: Long?) {
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                repository.setCourseDeadlines(courseIds, epochDay)
+                message = if (epochDay == null) "Usunięto termin nauki."
+                    else "Zapisano termin nauki: ${StudyDate.fromEpochDay(epochDay).formatted()}."
+            } catch (failure: Exception) { report(failure) }
+            finally { busy = false }
+        }
+    }
+
     fun openCourse(id: String) {
         if (busy) return
         if (selectedCourseId.value != id) {

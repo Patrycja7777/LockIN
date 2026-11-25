@@ -24,6 +24,7 @@ data class CourseEntity(
     val sourceName: String,
     val importedAt: Long,
     @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "NULL") val deadlineEpochDay: Long? = null,
 )
 
 @Entity(
@@ -84,6 +85,7 @@ data class CourseSummary(
     val total: Int,
     val completed: Int,
     val archived: Boolean = false,
+    val deadlineEpochDay: Long? = null,
 ) {
     fun percent(): Int = if (total <= 0) 0 else (completed.toLong() * 100 / total).toInt().coerceIn(0, 100)
     fun isComplete(): Boolean = total > 0 && completed >= total
@@ -97,7 +99,7 @@ data class CourseSummary(
 @Dao
 interface CourseDao {
     @Query("""
-        SELECT c.id, c.title, c.kind, c.sourceName, c.archived, COUNT(i.id) AS total,
+        SELECT c.id, c.title, c.kind, c.sourceName, c.archived, c.deadlineEpochDay, COUNT(i.id) AS total,
                COALESCE(SUM(CASE WHEN p.completed = 1 THEN 1 ELSE 0 END), 0) AS completed
         FROM courses c
         LEFT JOIN items i ON i.courseId = c.id
@@ -108,7 +110,7 @@ interface CourseDao {
     fun observeCourses(): Flow<List<CourseSummary>>
 
     @Query("""
-        SELECT c.id, c.title, c.kind, c.sourceName, c.archived, COUNT(i.id) AS total,
+        SELECT c.id, c.title, c.kind, c.sourceName, c.archived, c.deadlineEpochDay, COUNT(i.id) AS total,
                COALESCE(SUM(CASE WHEN p.completed = 1 THEN 1 ELSE 0 END), 0) AS completed
         FROM courses c
         LEFT JOIN items i ON i.courseId = c.id
@@ -164,6 +166,9 @@ interface CourseDao {
     @Query("UPDATE courses SET archived = :archived WHERE id = :courseId")
     suspend fun setArchived(courseId: String, archived: Boolean)
 
+    @Query("UPDATE courses SET deadlineEpochDay = :epochDay WHERE id = :courseId")
+    suspend fun setDeadline(courseId: String, epochDay: Long?)
+
     @Query("DELETE FROM courses WHERE id = :courseId")
     suspend fun deleteCourse(courseId: String)
 
@@ -176,7 +181,7 @@ interface CourseDao {
 
 @Database(
     entities = [CourseEntity::class, ItemEntity::class, ProgressEntity::class, ExamAttemptEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class LockInDatabase : RoomDatabase() {
@@ -186,6 +191,11 @@ abstract class LockInDatabase : RoomDatabase() {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE courses ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE courses ADD COLUMN deadlineEpochDay INTEGER DEFAULT NULL")
             }
         }
     }
