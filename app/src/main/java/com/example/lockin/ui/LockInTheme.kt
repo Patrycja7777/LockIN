@@ -1,17 +1,23 @@
 package com.example.lockin.ui
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.example.lockin.data.AccentColor
+import com.example.lockin.data.FontSizeSetting
 
 private val lockInTypography = Typography(
     headlineLarge = TextStyle(fontSize = 36.sp, lineHeight = 44.sp, fontWeight = FontWeight.Normal),
@@ -20,8 +26,55 @@ private val lockInTypography = Typography(
     titleMedium = TextStyle(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium),
 )
 
+private val LocalFontSizeStep = staticCompositionLocalOf { FontSizeSetting.DEFAULT_STEP }
+
+internal fun fontSizeTypography(step: Int): Typography {
+    fun TextStyle.adjusted(): TextStyle = copy(
+        fontSize = FontSizeSetting.size(fontSize.value, step).sp,
+        lineHeight = FontSizeSetting.lineHeight(fontSize.value, lineHeight.value, step).sp,
+    )
+    return lockInTypography.copy(
+        displayLarge = lockInTypography.displayLarge.adjusted(),
+        displayMedium = lockInTypography.displayMedium.adjusted(),
+        displaySmall = lockInTypography.displaySmall.adjusted(),
+        headlineLarge = lockInTypography.headlineLarge.adjusted(),
+        headlineMedium = lockInTypography.headlineMedium.adjusted(),
+        headlineSmall = lockInTypography.headlineSmall.adjusted(),
+        titleLarge = lockInTypography.titleLarge.adjusted(),
+        titleMedium = lockInTypography.titleMedium.adjusted(),
+        titleSmall = lockInTypography.titleSmall.adjusted(),
+        bodyLarge = lockInTypography.bodyLarge.adjusted(),
+        bodyMedium = lockInTypography.bodyMedium.adjusted(),
+        bodySmall = lockInTypography.bodySmall.adjusted(),
+        labelLarge = lockInTypography.labelLarge.adjusted(),
+        labelMedium = lockInTypography.labelMedium.adjusted(),
+        labelSmall = lockInTypography.labelSmall.adjusted(),
+    )
+}
+
 @Composable
-fun LockInTheme(darkTheme: Boolean, accentHex: String = AccentColor.DEFAULT, content: @Composable () -> Unit) {
+internal fun FontSizeTheme(
+    step: Int, colorScheme: ColorScheme = MaterialTheme.colorScheme, content: @Composable () -> Unit,
+) {
+    val normalized = FontSizeSetting.normalize(step)
+    val typography = remember(normalized) { fontSizeTypography(normalized) }
+    CompositionLocalProvider(LocalFontSizeStep provides normalized) {
+        MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
+    }
+}
+
+@Composable
+internal fun appFontSize(baseSp: Int): TextUnit = FontSizeSetting.size(baseSp.toFloat(), LocalFontSizeStep.current).sp
+
+@Composable
+internal fun appLineHeight(baseFontSp: Int, baseLineHeightSp: Int): TextUnit =
+    FontSizeSetting.lineHeight(baseFontSp.toFloat(), baseLineHeightSp.toFloat(), LocalFontSizeStep.current).sp
+
+@Composable
+fun LockInTheme(
+    darkTheme: Boolean, accentHex: String = AccentColor.DEFAULT,
+    fontSizeStep: Int = FontSizeSetting.DEFAULT_STEP, content: @Composable () -> Unit,
+) {
     val base = if (darkTheme) darkColorScheme(
         background = Color(0xFF161616),
         onBackground = Color(0xFFE8E8E8),
@@ -45,7 +98,8 @@ fun LockInTheme(darkTheme: Boolean, accentHex: String = AccentColor.DEFAULT, con
     val accent = Color(AccentColor.argb(accentHex))
     val onAccent = contrastingContentColor(accent)
     val container = lerp(accent, base.surface, 0.85f)
-    MaterialTheme(
+    FontSizeTheme(
+        step = fontSizeStep,
         colorScheme = base.copy(
             primary = accent, onPrimary = onAccent,
             primaryContainer = container, onPrimaryContainer = contrastingContentColor(container),
@@ -55,7 +109,6 @@ fun LockInTheme(darkTheme: Boolean, accentHex: String = AccentColor.DEFAULT, con
             tertiaryContainer = container, onTertiaryContainer = contrastingContentColor(container),
             surfaceTint = if (darkTheme) base.surfaceTint else accent,
         ),
-        typography = lockInTypography,
         content = content,
     )
 }

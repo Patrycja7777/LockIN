@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 internal data class LessonTextBlock(val text: String, val language: String? = null)
 
@@ -93,7 +92,7 @@ internal fun CodeBlock(code: String, language: String = "") {
             key(code) {
                 SelectionContainer {
                     Text(
-                        code, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp,
+                        code, fontFamily = FontFamily.Monospace, fontSize = appFontSize(13), lineHeight = appLineHeight(13, 20),
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     )
                 }

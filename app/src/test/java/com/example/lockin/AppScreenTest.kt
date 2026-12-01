@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -16,14 +17,18 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.SavedStateHandle
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import com.example.lockin.data.CourseKind
 import com.example.lockin.data.AnswerOption
 import com.example.lockin.data.ContentCodec
 import com.example.lockin.data.ExamSession
+import com.example.lockin.data.FontSizeSetting
 import com.example.lockin.data.ImportItem
 import com.example.lockin.data.ImportedCourse
 import com.example.lockin.data.LessonContent
@@ -107,6 +112,76 @@ class AppScreenTest {
             assertEquals(false, model.darkTheme)
             assertEquals(false, MainViewModel(app, SavedStateHandle()).darkTheme)
         }
+    }
+
+    @Test fun fontSizePreviewCanBeCancelledAndSavingResizesTitlesDescriptionsTabsAndCode() {
+        val course = ImportedCourse(
+            id = "font-size-code", title = "Rozmiar kodu", kind = CourseKind.CODE, sourceName = "code.json",
+            items = listOf(ImportItem("one", LessonContent(title = "Przykład", code = "Get-Date", language = "powershell"))),
+        )
+        runBlocking { app.repository.importCourse(course) }
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.isNotEmpty() }
+        compose.onNodeWithText("Personalizacja").performClick()
+        compose.onNodeWithText("Wielkość czcionki").performScrollTo().performClick()
+        compose.onNodeWithTag("font-size-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
+        assertEquals(32f, fontSizeOf(compose.onNodeWithTag("font-preview-title")), 0.001f)
+        assertEquals(18f, fontSizeOf(compose.onNodeWithTag("font-preview-description")), 0.001f)
+        assertEquals(15f, fontSizeOf(compose.onNodeWithTag("font-preview-label")), 0.001f)
+        assertEquals(FontSizeSetting.DEFAULT_STEP, model.fontSizeStep)
+        compose.onNodeWithText("Anuluj").performClick()
+        assertEquals(24f, fontSizeOf(compose.onNodeWithText("Wielkość czcionki", useUnmergedTree = true)), 0.001f)
+        assertEquals(FontSizeSetting.DEFAULT_STEP, MainViewModel(app, SavedStateHandle()).fontSizeStep)
+
+        compose.onNodeWithText("Wielkość czcionki").performScrollTo().performClick()
+        compose.onNodeWithTag("font-size-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(-2f) }
+        compose.onNodeWithText("Wybrany rozmiar: Najmniejszy").assertIsDisplayed()
+        assertEquals(26f, fontSizeOf(compose.onNodeWithTag("font-preview-title")), 0.001f)
+        assertEquals(12f, fontSizeOf(compose.onNodeWithTag("font-preview-description")), 0.001f)
+        assertEquals(9f, fontSizeOf(compose.onNodeWithTag("font-preview-label")), 0.001f)
+        compose.onNodeWithTag("font-size-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(-1f) }
+        assertEquals(27f, fontSizeOf(compose.onNodeWithTag("font-preview-title")), 0.001f)
+        assertEquals(10f, fontSizeOf(compose.onNodeWithTag("font-preview-label")), 0.001f)
+        compose.onNodeWithTag("font-size-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(3f) }
+        assertEquals(34f, fontSizeOf(compose.onNodeWithTag("font-preview-title")), 0.001f)
+        compose.onNodeWithText("Zapisz").assertIsDisplayed()
+        compose.onNodeWithText("Przywróć standardowy").performScrollTo().performClick()
+        assertEquals(28f, fontSizeOf(compose.onNodeWithTag("font-preview-title")), 0.001f)
+        compose.onNodeWithTag("font-size-slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
+        compose.onNodeWithText("Zapisz").performClick()
+        compose.onNodeWithText("Rozmiar: Duży").performScrollTo().assertIsDisplayed()
+        assertEquals(28f, fontSizeOf(compose.onNodeWithText("Wielkość czcionki", useUnmergedTree = true)), 0.001f)
+        assertEquals(18f, fontSizeOf(compose.onNodeWithText("Rozmiar: Duży", useUnmergedTree = true)), 0.001f)
+        assertEquals(16f, fontSizeOf(compose.onNodeWithText("Kursy", useUnmergedTree = true)), 0.001f)
+        assertEquals(2, MainViewModel(app, SavedStateHandle()).fontSizeStep)
+
+        // Opening the preview again must use the absolute selected size, without applying the saved offset twice.
+        compose.onNodeWithText("Wielkość czcionki").performScrollTo().performClick()
+        compose.onNodeWithTag("font-size-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
+        assertEquals(30f, fontSizeOf(compose.onNodeWithTag("font-preview-title")), 0.001f)
+        compose.onNodeWithText("Anuluj").performClick()
+        assertEquals(2, model.fontSizeStep)
+
+        compose.onNodeWithText("Kursy").performClick()
+        assertEquals(32f, fontSizeOf(compose.onNodeWithText(course.title, useUnmergedTree = true)), 0.001f)
+        compose.onNodeWithText(course.title).performClick()
+        await { model.items.value.size == 1 }
+        compose.onNodeWithText("Get-Date", useUnmergedTree = true).performScrollTo()
+        assertEquals(17f, fontSizeOf(compose.onNodeWithText("Get-Date", useUnmergedTree = true)), 0.001f)
+    }
+
+    @Test fun fontSizePreferencesAreBoundedWhenReadAndSaved() {
+        val preferences = app.getSharedPreferences("lockin_settings", android.content.Context.MODE_PRIVATE)
+        preferences.edit().putInt("font_size_step", Int.MAX_VALUE).commit()
+        val model = MainViewModel(app, SavedStateHandle())
+        assertEquals(FontSizeSetting.MAX_STEP, model.fontSizeStep)
+        model.setFontSize(Int.MIN_VALUE)
+        assertEquals(FontSizeSetting.MIN_STEP, model.fontSizeStep)
+        assertEquals(FontSizeSetting.MIN_STEP, MainViewModel(app, SavedStateHandle()).fontSizeStep)
+        model.setFontSize(FontSizeSetting.DEFAULT_STEP)
+        assertEquals(FontSizeSetting.DEFAULT_STEP, MainViewModel(app, SavedStateHandle()).fontSizeStep)
     }
 
     @Test fun marksTheoryAsCompletedAndUpdatesStatistics() {
@@ -557,6 +632,12 @@ class AppScreenTest {
         """.trimIndent().toByteArray(), CourseKind.THEORY)
         runBlocking { app.repository.importCourse(course) }
         return course
+    }
+
+    private fun fontSizeOf(node: SemanticsNodeInteraction): Float {
+        val results = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single().layoutInput.style.fontSize.value
     }
 
     private fun await(condition: () -> Boolean) {

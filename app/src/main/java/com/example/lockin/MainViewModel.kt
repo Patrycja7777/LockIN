@@ -16,6 +16,7 @@ import com.example.lockin.data.AccentColor
 import com.example.lockin.data.CourseKind
 import com.example.lockin.data.CourseSummary
 import com.example.lockin.data.ExamSession
+import com.example.lockin.data.FontSizeSetting
 import com.example.lockin.data.ImportedCourse
 import com.example.lockin.data.LearningAnswer
 import com.example.lockin.data.LessonContent
@@ -45,6 +46,10 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         private set
     var accentHex by mutableStateOf(
         AccentColor.normalize(preferences.getString("accent_color", null).orEmpty()) ?: AccentColor.DEFAULT,
+    )
+        private set
+    var fontSizeStep by mutableStateOf(
+        FontSizeSetting.normalize(preferences.getInt("font_size_step", FontSizeSetting.DEFAULT_STEP)),
     )
         private set
     val selectedTab = saved.getStateFlow("tab", "courses")
@@ -83,6 +88,12 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         val normalized = AccentColor.normalize(value) ?: return
         preferences.edit().putString("accent_color", normalized).apply()
         accentHex = normalized
+    }
+
+    fun setFontSize(step: Int) {
+        val normalized = FontSizeSetting.normalize(step)
+        preferences.edit().putInt("font_size_step", normalized).apply()
+        fontSizeStep = normalized
     }
 
     private fun offerCompletion(course: CourseSummary?) {

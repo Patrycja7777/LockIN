@@ -65,7 +65,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.lockin.ImportRequest
 import com.example.lockin.MainViewModel
@@ -74,6 +73,7 @@ import com.example.lockin.data.CourseKind
 import com.example.lockin.data.CourseSummary
 import com.example.lockin.data.ExamAttemptEntity
 import com.example.lockin.data.ExamSession
+import com.example.lockin.data.FontSizeSetting
 import com.example.lockin.data.ItemWithProgress
 import com.example.lockin.data.LearningAnswer
 import com.example.lockin.data.LessonContent
@@ -138,7 +138,7 @@ fun LockInApp(model: MainViewModel) {
         }
     }
 
-    LockInTheme(darkTheme, model.accentHex) {
+    LockInTheme(darkTheme, model.accentHex, model.fontSizeStep) {
         Scaffold(
             topBar = {
                 Surface(color = MaterialTheme.colorScheme.background) {
@@ -185,7 +185,7 @@ fun LockInApp(model: MainViewModel) {
                             selected = item.id == tab, onClick = { model.selectTab(item.id) }, enabled = !model.busy,
                             icon = { Icon(item.icon, contentDescription = null, modifier = Modifier.size(24.dp).testTag("tab-icon-${item.id}")) },
                             label = {
-                                Text(item.title, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center,
+                                Text(item.title, fontSize = appFontSize(12), lineHeight = appLineHeight(12, 16), textAlign = TextAlign.Center,
                                     fontWeight = if (item.id == tab) FontWeight.Bold else FontWeight.Normal, maxLines = 2)
                             },
                             colors = NavigationBarItemDefaults.colors(
@@ -232,7 +232,10 @@ fun LockInApp(model: MainViewModel) {
                             courses, calendarDay, calendarMonth, model.busy,
                             model::selectCalendarDay, model::moveCalendarMonth, model::setCourseDeadlines, ::openCourse,
                         )
-                        "personalization" -> PersonalizationScreen(darkTheme, model.accentHex, model::setTheme, model::setAccentColor)
+                        "personalization" -> PersonalizationScreen(
+                            darkTheme, model.accentHex, model.fontSizeStep,
+                            model::setTheme, model::setAccentColor, model::setFontSize,
+                        )
                     }
                 }
             }
@@ -589,7 +592,8 @@ private fun ExamScreen(session: ExamSession, rows: List<ItemWithProgress>, model
 
 @Composable
 private fun PersonalizationScreen(
-    darkTheme: Boolean, accentHex: String, onThemeSelected: (Boolean) -> Unit, onAccentSelected: (String) -> Unit,
+    darkTheme: Boolean, accentHex: String, fontSizeStep: Int,
+    onThemeSelected: (Boolean) -> Unit, onAccentSelected: (String) -> Unit, onFontSizeSelected: (Int) -> Unit,
 ) {
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     Column(
@@ -606,6 +610,12 @@ private fun PersonalizationScreen(
             subtitle = "Wybrany kolor: $accentHex",
             onClick = { dialog = "accent" },
         )
+        HorizontalDivider()
+        PersonalizationButton(
+            title = "Wielkość czcionki",
+            subtitle = "Rozmiar: ${FontSizeSetting.label(fontSizeStep)}",
+            onClick = { dialog = "font-size" },
+        )
     }
     when (dialog) {
         "theme" -> ThemeDialog(
@@ -617,6 +627,11 @@ private fun PersonalizationScreen(
             accentHex = accentHex,
             onDismiss = { dialog = null },
             onSave = { hex -> onAccentSelected(hex); dialog = null },
+        )
+        "font-size" -> FontSizeDialog(
+            fontSizeStep = fontSizeStep,
+            onDismiss = { dialog = null },
+            onSave = { step -> onFontSizeSelected(step); dialog = null },
         )
     }
 }
