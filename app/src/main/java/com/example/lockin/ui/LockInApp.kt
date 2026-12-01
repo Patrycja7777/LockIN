@@ -77,6 +77,7 @@ import com.example.lockin.data.FontSizeSetting
 import com.example.lockin.data.ItemWithProgress
 import com.example.lockin.data.LearningAnswer
 import com.example.lockin.data.LessonContent
+import com.example.lockin.data.ReminderSettings
 import com.example.lockin.data.StudyDate
 import com.example.lockin.data.isCorrectAnswer
 import java.text.DateFormat
@@ -127,6 +128,13 @@ fun LockInApp(model: MainViewModel) {
             )
             session != null -> model.closeExam()
             else -> model.closeCourse()
+        }
+    }
+    LaunchedEffect(model.pendingNotificationCourseId, model.busy) {
+        val requested = model.pendingNotificationCourseId
+        if (requested != null && !model.busy) {
+            openCourse(requested)
+            model.consumeNotificationCourse()
         }
     }
     BackHandler(enabled = tab == "courses" && selectedCourseId.isNotEmpty()) { if (!model.busy) back() }
@@ -233,8 +241,11 @@ fun LockInApp(model: MainViewModel) {
                             model::selectCalendarDay, model::moveCalendarMonth, model::setCourseDeadlines, ::openCourse,
                         )
                         "personalization" -> PersonalizationScreen(
-                            darkTheme, model.accentHex, model.fontSizeStep,
-                            model::setTheme, model::setAccentColor, model::setFontSize,
+                            darkTheme = darkTheme, accentHex = model.accentHex, fontSizeStep = model.fontSizeStep,
+                            reminderSettings = model.reminderSettings, notificationsAllowed = model.notificationsAllowed,
+                            onThemeSelected = model::setTheme, onAccentSelected = model::setAccentColor,
+                            onFontSizeSelected = model::setFontSize, onRemindersSelected = model::saveReminderSettings,
+                            onNotificationAccessChanged = model::refreshNotificationAccess,
                         )
                     }
                 }
@@ -593,7 +604,9 @@ private fun ExamScreen(session: ExamSession, rows: List<ItemWithProgress>, model
 @Composable
 private fun PersonalizationScreen(
     darkTheme: Boolean, accentHex: String, fontSizeStep: Int,
+    reminderSettings: ReminderSettings, notificationsAllowed: Boolean,
     onThemeSelected: (Boolean) -> Unit, onAccentSelected: (String) -> Unit, onFontSizeSelected: (Int) -> Unit,
+    onRemindersSelected: (ReminderSettings) -> Unit, onNotificationAccessChanged: () -> Unit,
 ) {
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     Column(
@@ -616,6 +629,16 @@ private fun PersonalizationScreen(
             subtitle = "Rozmiar: ${FontSizeSetting.label(fontSizeStep)}",
             onClick = { dialog = "font-size" },
         )
+        HorizontalDivider()
+        PersonalizationButton(
+            title = "Powiadomienia",
+            subtitle = when {
+                !reminderSettings.enabled -> "Wyłączone"
+                !notificationsAllowed -> "Zablokowane w ustawieniach telefonu"
+                else -> "Włączone: ${reminderSettings.selectedDays().joinToString(", ") { if (it == 1) "1 dzień" else "$it dni" }} wcześniej"
+            },
+            onClick = { dialog = "notifications" },
+        )
     }
     when (dialog) {
         "theme" -> ThemeDialog(
@@ -632,6 +655,11 @@ private fun PersonalizationScreen(
             fontSizeStep = fontSizeStep,
             onDismiss = { dialog = null },
             onSave = { step -> onFontSizeSelected(step); dialog = null },
+        )
+        "notifications" -> NotificationsDialog(
+            settings = reminderSettings, onDismiss = { dialog = null },
+            onSave = { selected -> onRemindersSelected(selected); dialog = null },
+            onAccessChanged = onNotificationAccessChanged,
         )
     }
 }

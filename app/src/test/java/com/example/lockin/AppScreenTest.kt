@@ -2,6 +2,7 @@ package com.example.lockin
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -32,6 +33,7 @@ import com.example.lockin.data.FontSizeSetting
 import com.example.lockin.data.ImportItem
 import com.example.lockin.data.ImportedCourse
 import com.example.lockin.data.LessonContent
+import com.example.lockin.data.ReminderSettings
 import com.example.lockin.importer.CourseImporter
 import com.example.lockin.ui.LockInApp
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,7 @@ class AppScreenTest {
     @Before fun clearTestDatabase() = runBlocking {
         withContext(Dispatchers.IO) { app.database.clearAllTables() }
         app.getSharedPreferences("lockin_settings", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences("lockin_reminders", android.content.Context.MODE_PRIVATE).edit().clear().commit()
         Unit
     }
 
@@ -182,6 +185,65 @@ class AppScreenTest {
         assertEquals(FontSizeSetting.MIN_STEP, MainViewModel(app, SavedStateHandle()).fontSizeStep)
         model.setFontSize(FontSizeSetting.DEFAULT_STEP)
         assertEquals(FontSizeSetting.DEFAULT_STEP, MainViewModel(app, SavedStateHandle()).fontSizeStep)
+    }
+
+    @Test fun notificationOptionsRequireTheSwitchAndValidateCustomDaysBeforeSaving() {
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        compose.onNodeWithText("Personalizacja").performClick()
+        compose.onNodeWithText("Powiadomienia").performScrollTo().performClick()
+        compose.onNodeWithText("1 dzień wcześniej").assertDoesNotExist()
+        compose.onNodeWithTag("notification-custom-days").assertDoesNotExist()
+        compose.onNodeWithTag("notifications-switch").assertIsOff().performClick()
+        compose.onNodeWithText("1 dzień wcześniej").performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithText("Zapisz").assertIsNotEnabled()
+        compose.onNodeWithText("Tydzień wcześniej").performScrollTo().performClick()
+        compose.onNodeWithText("X dni wcześniej").performScrollTo().performClick()
+        compose.onNodeWithTag("notification-custom-days").performScrollTo().performTextReplacement("0")
+        compose.onNodeWithText("Zapisz").assertIsNotEnabled()
+        compose.onNodeWithTag("notification-custom-days").performTextReplacement("14")
+        compose.onNodeWithText("Zapisz").assertIsEnabled()
+        assertFalse(model.reminderSettings.enabled)
+        compose.onNodeWithText("Zapisz").performClick()
+        val selected = ReminderSettings(enabled = true, dayBefore = false, weekBefore = true, customEnabled = true, customDays = 14)
+        assertEquals(selected, model.reminderSettings)
+        assertEquals(selected, MainViewModel(app, SavedStateHandle()).reminderSettings)
+
+        compose.onNodeWithText("Powiadomienia").performScrollTo().performClick()
+        compose.onNodeWithTag("notifications-switch").performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithText("1 dzień wcześniej").assertDoesNotExist()
+        compose.onNodeWithTag("notification-custom-days").assertDoesNotExist()
+        compose.onNodeWithText("Anuluj").performClick()
+        assertTrue(model.reminderSettings.enabled)
+        compose.onNodeWithText("Powiadomienia").performScrollTo().performClick()
+        compose.onNodeWithTag("notifications-switch").performScrollTo().performClick()
+        compose.onNodeWithText("Zapisz").performClick()
+        assertFalse(model.reminderSettings.enabled)
+    }
+
+    @Test fun notificationOpeningAnotherCourseAsksBeforeInterruptingAnExam() {
+        val active = addQuiz("notification-active", 3)
+        val target = addTheory("notification-target")
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.size == 2 }
+        compose.onNodeWithText(active.title).performScrollTo().performClick()
+        await { model.items.value.size == 3 }
+        compose.runOnIdle { model.startExam(); model.requestNotificationCourse(target.id) }
+        compose.waitUntil(10_000) {
+            ShadowLooper.idleMainLooper()
+            compose.onAllNodesWithText("Przerwać egzamin?").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Anuluj").performClick()
+        assertEquals(active.id, model.exam?.courseId)
+        assertEquals(active.id, model.selectedCourseId.value)
+        compose.runOnIdle { model.requestNotificationCourse(target.id) }
+        compose.waitUntil(10_000) {
+            ShadowLooper.idleMainLooper()
+            compose.onAllNodesWithText("Przerwać egzamin?").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Potwierdź").performClick()
+        await { model.selectedCourseId.value == target.id && model.exam == null }
     }
 
     @Test fun marksTheoryAsCompletedAndUpdatesStatistics() {

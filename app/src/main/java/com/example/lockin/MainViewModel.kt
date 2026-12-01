@@ -20,6 +20,7 @@ import com.example.lockin.data.FontSizeSetting
 import com.example.lockin.data.ImportedCourse
 import com.example.lockin.data.LearningAnswer
 import com.example.lockin.data.LessonContent
+import com.example.lockin.data.ReminderSettings
 import com.example.lockin.data.StudyDate
 import com.example.lockin.data.isCorrectAnswer
 import com.example.lockin.importer.CourseImporter
@@ -51,6 +52,12 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
     var fontSizeStep by mutableStateOf(
         FontSizeSetting.normalize(preferences.getInt("font_size_step", FontSizeSetting.DEFAULT_STEP)),
     )
+        private set
+    var reminderSettings by mutableStateOf((application as LockInApplication).reminders.settings())
+        private set
+    var notificationsAllowed by mutableStateOf((application as LockInApplication).reminders.canSendNotifications())
+        private set
+    var pendingNotificationCourseId by mutableStateOf<String?>(null)
         private set
     val selectedTab = saved.getStateFlow("tab", "courses")
     val selectedCourseId = saved.getStateFlow("courseId", "")
@@ -95,6 +102,30 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         preferences.edit().putInt("font_size_step", normalized).apply()
         fontSizeStep = normalized
     }
+
+    fun saveReminderSettings(value: ReminderSettings) {
+        try {
+            getApplication<LockInApplication>().reminders.saveSettings(value)
+            reminderSettings = getApplication<LockInApplication>().reminders.settings()
+            notificationsAllowed = getApplication<LockInApplication>().reminders.canSendNotifications()
+        } catch (failure: Exception) { report(failure) }
+    }
+
+    fun refreshNotificationAccess() {
+        val reminders = getApplication<LockInApplication>().reminders
+        notificationsAllowed = reminders.canSendNotifications()
+        reminders.refreshInBackground()
+    }
+
+    fun requestNotificationCourse(id: String) = viewModelScope.launch {
+        if (id.isBlank()) return@launch
+        try {
+            if (repository.findCourse(id) != null) pendingNotificationCourseId = id
+            else message = "Kurs nie jest już dostępny."
+        } catch (failure: Exception) { report(failure) }
+    }
+
+    fun consumeNotificationCourse() { pendingNotificationCourseId = null }
 
     private fun offerCompletion(course: CourseSummary?) {
         course ?: return
