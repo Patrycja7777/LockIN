@@ -62,6 +62,17 @@ internal object LockInIcons {
     val Add = outline("Dodaj") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
     val Check = outline("Zaliczone") { moveTo(5f, 12f); lineTo(10f, 17f); lineTo(20f, 6f) }
     val Close = outline("Niezaliczone") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }
+    val More = outline("Opcje kursu") {
+        moveTo(5f, 12f); lineTo(5.01f, 12f)
+        moveTo(12f, 12f); lineTo(12.01f, 12f)
+        moveTo(19f, 12f); lineTo(19.01f, 12f)
+    }
+    val Archive = outline("Archiwizuj kurs") {
+        moveTo(3f, 3f); lineTo(21f, 3f); lineTo(21f, 7f); lineTo(3f, 7f); close()
+        moveTo(5f, 7f); lineTo(5f, 21f); lineTo(19f, 21f); lineTo(19f, 7f)
+        moveTo(12f, 10f); lineTo(12f, 17f)
+        moveTo(9f, 14f); lineTo(12f, 17f); lineTo(15f, 14f)
+    }
     val Reset = outline("Wyzeruj postęp") {
         moveTo(4f, 10f); curveTo(5f, 5f, 10f, 3f, 15f, 5f)
         curveTo(20f, 7f, 22f, 13f, 18f, 18f); curveTo(14f, 23f, 6f, 21f, 4f, 16f)

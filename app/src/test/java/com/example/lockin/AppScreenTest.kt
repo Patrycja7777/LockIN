@@ -359,6 +359,82 @@ class AppScreenTest {
         }
     }
 
+    @Test fun courseMenuResetsAndDeletesOnlyTheChosenCourseAfterConfirmation() {
+        val kept = addQuiz("menu-kept", 3)
+        val target = addQuiz("menu-target", 4)
+        runBlocking {
+            for (course in listOf(kept, target)) {
+                app.repository.markCompleted(app.repository.observeItems(course.id).first().first().item.id, true)
+            }
+            app.repository.finishExam(target.id, emptySet(), 1)
+        }
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.size == 2 && model.attempts.value.size == 1 }
+
+        compose.onNodeWithTag("course-menu-${target.id}").performScrollTo().performClick()
+        compose.onNodeWithText("Usuń kurs").assertIsDisplayed()
+        compose.onNodeWithText("Resetuj postęp").assertIsDisplayed()
+        compose.onNodeWithText("Archiwizuj kurs").assertIsDisplayed()
+        assertTrue(model.selectedCourseId.value.isEmpty())
+        compose.onNodeWithText("Resetuj postęp").performClick()
+        compose.onNodeWithText("Zresetować postęp?").assertIsDisplayed()
+        compose.onNodeWithText("Anuluj").performClick()
+        assertEquals(1, model.courses.value.first { it.id == target.id }.completed)
+
+        compose.onNodeWithTag("course-menu-${target.id}").performScrollTo().performClick()
+        compose.onNodeWithText("Resetuj postęp").performClick()
+        compose.onNodeWithText("Potwierdź").performClick()
+        await { !model.busy && model.courses.value.first { it.id == target.id }.completed == 0 }
+        assertEquals(1, model.courses.value.first { it.id == kept.id }.completed)
+        assertEquals(1, model.attempts.value.size)
+
+        compose.onNodeWithTag("course-menu-${target.id}").performScrollTo().performClick()
+        compose.onNodeWithText("Usuń kurs").performClick()
+        compose.onNodeWithText("Usunąć kurs?").assertIsDisplayed()
+        assertEquals(2, model.courses.value.size)
+        compose.onNodeWithText("Potwierdź").performClick()
+        await { !model.busy && model.courses.value.size == 1 && model.attempts.value.isEmpty() }
+        assertEquals(kept.id, model.courses.value.single().id)
+        assertEquals(1, model.courses.value.single().completed)
+        assertTrue(model.selectedCourseId.value.isEmpty())
+    }
+
+    @Test fun courseMenuArchivesUnstartedAndPartlyCompletedCoursesAndRestoresTheirProgress() {
+        val unstarted = addQuiz("archive-unstarted", 4)
+        val partial = addQuiz("archive-partial", 4)
+        runBlocking {
+            app.repository.markCompleted(app.repository.observeItems(partial.id).first().first().item.id, true)
+            app.repository.finishExam(partial.id, emptySet(), 1)
+        }
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.size == 2 && model.attempts.value.size == 1 }
+
+        compose.onNodeWithTag("course-menu-${unstarted.id}").performScrollTo().performClick()
+        compose.onNodeWithText("Archiwizuj kurs").performClick()
+        await { !model.busy && model.courses.value.first { it.id == unstarted.id }.archived }
+        compose.onNodeWithText(unstarted.title).assertDoesNotExist()
+        compose.onNodeWithTag("course-menu-${partial.id}").performScrollTo().performClick()
+        compose.onNodeWithText("Archiwizuj kurs").performClick()
+        await { !model.busy && model.courses.value.all { it.archived } }
+        assertEquals(0, model.courses.value.first { it.id == unstarted.id }.completed)
+        assertEquals(1, model.courses.value.first { it.id == partial.id }.completed)
+        assertEquals(1, model.attempts.value.size)
+        assertTrue(model.completedCourseIds.value.isEmpty())
+
+        compose.onNodeWithText("Statystyki").performClick()
+        compose.onNodeWithText("Archiwum (2)").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(partial.title).performScrollTo().performClick()
+        await { model.selectedCourseId.value == partial.id && model.items.value.size == 4 }
+        compose.onNodeWithText("Wyzeruj postęp").assertDoesNotExist()
+        compose.onNodeWithText("Usuń kurs").assertDoesNotExist()
+        compose.onNodeWithText("Przywróć kurs").performScrollTo().performClick()
+        await { !model.busy && !model.courses.value.first { it.id == partial.id }.archived }
+        assertEquals(1, model.courses.value.first { it.id == partial.id }.completed)
+        assertEquals(1, model.attempts.value.size)
+    }
+
     @Test fun keepingACompletedCourseDoesNotReopenTheQuestionOnTabChanges() {
         val course = addTheory("keep-completed")
         val model = MainViewModel(app, SavedStateHandle())
@@ -440,6 +516,9 @@ class AppScreenTest {
         compose.onNodeWithText(course.title).performClick()
         await { model.items.value.size == 100 }
         compose.onNodeWithText("Dodaj plik").assertDoesNotExist()
+        compose.onNodeWithText("Wyzeruj postęp").assertDoesNotExist()
+        compose.onNodeWithText("Usuń kurs").assertDoesNotExist()
+        compose.onNodeWithText("Resetuj postęp").assertDoesNotExist()
         compose.onNodeWithText("0% • 1/100").assertIsDisplayed()
         compose.onNodeWithText("Pytanie 1").assertIsDisplayed()
         val title = compose.onNodeWithTag("course-title").fetchSemanticsNode().boundsInRoot

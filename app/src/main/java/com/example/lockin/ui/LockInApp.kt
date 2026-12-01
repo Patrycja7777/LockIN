@@ -28,9 +28,12 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -206,22 +209,23 @@ fun LockInApp(model: MainViewModel) {
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         "courses" -> when {
-                            selectedCourseId.isBlank() -> CoursesScreen(activeCourses, ::openCourse)
+                            selectedCourseId.isBlank() -> CoursesScreen(
+                                activeCourses, model.busy, ::openCourse,
+                                onReset = { selected ->
+                                    confirmation = Confirmation(
+                                        "Zresetować postęp?", "Wszystkie materiały kursu „${selected.title}” otrzymają status niezaliczonych.",
+                                    ) { model.resetCourse(selected.id) }
+                                },
+                                onDelete = { selected ->
+                                    confirmation = Confirmation(
+                                        "Usunąć kurs?", "Kurs „${selected.title}”, jego postęp i wyniki egzaminów zostaną usunięte z telefonu.",
+                                    ) { model.deleteCourse(selected.id) }
+                                },
+                                onArchive = { selected -> model.archiveCourse(selected.id) },
+                            )
                             course == null -> Text("Wczytywanie kursu…", Modifier.padding(16.dp))
                             model.exam != null -> ExamScreen(model.exam!!, rows, model)
-                            else -> CourseScreen(
-                                course, rows, index, model,
-                                onReset = {
-                                    confirmation = Confirmation("Wyzerować postęp?", "Wszystkie materiały kursu otrzymają status niezaliczonych.") {
-                                        model.resetCourse(course.id)
-                                    }
-                                },
-                                onDelete = {
-                                    confirmation = Confirmation("Usunąć kurs?", "Kurs, jego postęp i wyniki egzaminów zostaną usunięte z telefonu.") {
-                                        model.deleteCourse(course.id)
-                                    }
-                                },
-                            )
+                            else -> CourseScreen(course, rows, index, model)
                         }
                         "statistics" -> StatisticsScreen(courses, attempts, ::openCourse, model::restoreCourse)
                         "calendar" -> CalendarScreen(
@@ -337,42 +341,100 @@ private fun ImportDialog(
 }
 
 @Composable
-private fun CoursesScreen(courses: List<CourseSummary>, onOpen: (String) -> Unit) {
+private fun CoursesScreen(
+    courses: List<CourseSummary>, busy: Boolean, onOpen: (String) -> Unit,
+    onReset: (CourseSummary) -> Unit, onDelete: (CourseSummary) -> Unit, onArchive: (CourseSummary) -> Unit,
+) {
     if (courses.isEmpty()) {
         Text("Nie dodano jeszcze kursów.\nWybierz „Dodaj plik” w prawym górnym rogu.", Modifier.padding(16.dp))
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         items(courses, key = { it.id }) { course ->
-            CourseSummaryRow(course, onOpen)
+            CourseSummaryRow(course, onOpen) {
+                CourseActionsMenu(course, busy, onReset, onDelete, onArchive)
+            }
             HorizontalDivider()
         }
     }
 }
 
 @Composable
-private fun CourseSummaryRow(course: CourseSummary, onOpen: (String) -> Unit, showStage: Boolean = false) {
-    Row(
+private fun CourseSummaryRow(
+    course: CourseSummary, onOpen: (String) -> Unit, showStage: Boolean = false,
+    actions: (@Composable () -> Unit)? = null,
+) {
+    Column(
         Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(course.id) }.padding(vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(course.title, style = MaterialTheme.typography.headlineMedium)
-            Text(CourseKind.valueOf(course.kind).label())
-            course.deadlineEpochDay?.let { Text("Termin nauki: ${StudyDate.fromEpochDay(it).formatted()}") }
-            if (showStage) Text(course.stage())
-            Text("Zaliczone materiały: ${course.completed}/${course.total}")
-            Text(if (course.archived) "Zobacz kurs" else "Otwórz kurs", color = MaterialTheme.colorScheme.primary)
+        if (actions != null) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(course.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                actions()
+            }
         }
-        CourseProgressRing(course.percent())
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (actions == null) Text(course.title, style = MaterialTheme.typography.headlineMedium)
+                Text(CourseKind.valueOf(course.kind).label())
+                course.deadlineEpochDay?.let { Text("Termin nauki: ${StudyDate.fromEpochDay(it).formatted()}") }
+                if (showStage) Text(course.stage())
+                Text("Zaliczone materiały: ${course.completed}/${course.total}")
+                Text(if (course.archived) "Zobacz kurs" else "Otwórz kurs", color = MaterialTheme.colorScheme.primary)
+            }
+            CourseProgressRing(course.percent())
+        }
+    }
+}
+
+@Composable
+private fun CourseActionsMenu(
+    course: CourseSummary, busy: Boolean,
+    onReset: (CourseSummary) -> Unit, onDelete: (CourseSummary) -> Unit, onArchive: (CourseSummary) -> Unit,
+) {
+    var expanded by rememberSaveable(course.id) { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { expanded = true }, enabled = !busy,
+            modifier = Modifier.testTag("course-menu-${course.id}"),
+        ) {
+            Icon(LockInIcons.More, contentDescription = "Opcje kursu: ${course.title}")
+        }
+        DropdownMenu(expanded = expanded && !busy, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Resetuj postęp") },
+                leadingIcon = { Icon(LockInIcons.Reset, contentDescription = null) },
+                enabled = !busy,
+                onClick = { expanded = false; onReset(course) },
+            )
+            DropdownMenuItem(
+                text = { Text("Archiwizuj kurs") },
+                leadingIcon = { Icon(LockInIcons.Archive, contentDescription = null) },
+                enabled = !busy,
+                onClick = { expanded = false; onArchive(course) },
+            )
+            DropdownMenuItem(
+                text = { Text("Usuń kurs") },
+                leadingIcon = { Icon(LockInIcons.Delete, contentDescription = null) },
+                enabled = !busy,
+                onClick = { expanded = false; onDelete(course) },
+            )
+        }
     }
 }
 
 @Composable
 private fun CourseScreen(
     course: CourseSummary, rows: List<ItemWithProgress>, requestedIndex: Int, model: MainViewModel,
-    onReset: () -> Unit, onDelete: () -> Unit,
 ) {
     if (rows.isEmpty() || rows.any { it.item.courseId != course.id }) {
         Text("Wczytywanie materiałów…", Modifier.padding(16.dp)); return
@@ -433,18 +495,6 @@ private fun CourseScreen(
             Icon(LockInIcons.Next, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
             Text(if (index == 0) "Pierwszy niezaliczony" else "Następny niezaliczony", fontWeight = FontWeight.SemiBold)
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!course.archived) AccentButton(onClick = onReset, enabled = !model.busy, modifier = Modifier.weight(1f)) {
-                Icon(LockInIcons.Reset, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Wyzeruj postęp", fontWeight = FontWeight.SemiBold)
-            }
-            AccentButton(onClick = onDelete, enabled = !model.busy, modifier = Modifier.weight(1f)) {
-                Icon(LockInIcons.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Usuń kurs", fontWeight = FontWeight.SemiBold)
-            }
         }
     }
 }
