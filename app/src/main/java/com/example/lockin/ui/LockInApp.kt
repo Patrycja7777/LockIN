@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +25,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,7 +58,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -384,6 +381,12 @@ private fun CourseScreen(
     val row = rows[index]
     val content = remember(row.item.contentJson) { ContentCodec.decode(row.item.contentJson) }
     val kind = CourseKind.valueOf(course.kind)
+    val nextUncompletedIndex = (1 until rows.size).asSequence()
+        .map { (index + it) % rows.size }
+        .firstOrNull { candidate ->
+            val next = rows[candidate]
+            !next.completed && model.learningAnswers[next.item.id]?.checked != true
+        }
     val scroll = rememberScrollState()
     LaunchedEffect(row.item.id) { scroll.scrollTo(0) }
 
@@ -405,7 +408,7 @@ private fun CourseScreen(
             if (kind == CourseKind.QUIZ) {
                 QuizAnswerBoxes(row.item.id, content, emptyList(), enabled = false, onChange = {})
                 CorrectAnswerBoxes(row.item.id, content)
-                if (content.explanation.isNotBlank()) SelectionContainer { Text(content.explanation) }
+                if (content.explanation.isNotBlank()) LessonText(content.explanation)
             }
         } else if (kind == CourseKind.QUIZ) {
             LearningQuestion(row, content, model)
@@ -413,7 +416,7 @@ private fun CourseScreen(
             if (content.explanation.isNotBlank()) {
                 var revealed by rememberSaveable(row.item.id) { mutableStateOf(false) }
                 TextButton(onClick = { revealed = !revealed }) { Text(if (revealed) "Ukryj wyjaśnienie" else "Pokaż wyjaśnienie / rozwiązanie") }
-                if (revealed) SelectionContainer { Text(content.explanation) }
+                if (revealed) LessonText(content.explanation)
             }
             Button(onClick = { model.markCompleted(row.item.id, !row.completed) }) {
                 Text(if (row.completed) "Cofnij zaliczenie" else "Oznacz jako przerobione")
@@ -425,12 +428,11 @@ private fun CourseScreen(
             OutlinedButton(onClick = { model.goToItem(index + 1) }, enabled = !model.busy && index < rows.lastIndex, modifier = Modifier.weight(1f)) { Text("Następne") }
         }
         AccentButton(onClick = {
-            val next = rows.indexOfFirst { !it.completed }
-            if (next >= 0) model.goToItem(next)
-        }, enabled = !model.busy && rows.any { !it.completed }, modifier = Modifier.fillMaxWidth()) {
+            nextUncompletedIndex?.let { model.goToItem(it) }
+        }, enabled = !model.busy && nextUncompletedIndex != null, modifier = Modifier.fillMaxWidth()) {
             Icon(LockInIcons.Next, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Pierwszy niezaliczony", fontWeight = FontWeight.SemiBold)
+            Text(if (index == 0) "Pierwszy niezaliczony" else "Następny niezaliczony", fontWeight = FontWeight.SemiBold)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!course.archived) AccentButton(onClick = onReset, enabled = !model.busy, modifier = Modifier.weight(1f)) {
@@ -449,14 +451,8 @@ private fun CourseScreen(
 
 @Composable
 private fun MaterialBody(content: LessonContent) {
-    if (content.text.isNotBlank()) SelectionContainer { Text(content.text) }
-    if (content.code.isNotBlank()) {
-        if (content.language.isNotBlank()) Text("Kod: ${content.language}", style = MaterialTheme.typography.labelLarge)
-        SelectionContainer {
-            Text(content.code, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp))
-        }
-    }
+    if (content.text.isNotBlank()) LessonText(content.text)
+    if (content.code.isNotBlank()) CodeBlock(content.code, content.language)
 }
 
 @Composable
@@ -479,7 +475,7 @@ private fun LearningQuestion(row: ItemWithProgress, content: LessonContent, mode
             Text(if (correct) "Poprawna odpowiedź — zadanie zaliczone." else "Niepoprawna odpowiedź.", fontWeight = FontWeight.Bold)
         }
         if (!correct) CorrectAnswerBoxes(row.item.id, content)
-        if (content.explanation.isNotBlank()) SelectionContainer { Text(content.explanation) }
+        if (content.explanation.isNotBlank()) LessonText(content.explanation)
     }
     if (row.completed) TextButton(onClick = { model.markCompleted(row.item.id, false) }) { Text("Cofnij zaliczenie") }
 }
@@ -509,7 +505,7 @@ private fun ExamScreen(session: ExamSession, rows: List<ItemWithProgress>, model
                     QuizAnswerBoxes("review-$id", content, answers, enabled = false, checked = true, onChange = {})
                     if (!correct) CorrectAnswerBoxes("review-$id", content)
                     if (answers.isEmpty()) Text("Nie udzielono odpowiedzi.")
-                    if (content.explanation.isNotBlank()) SelectionContainer { Text(content.explanation) }
+                    if (content.explanation.isNotBlank()) LessonText(content.explanation)
                     HorizontalDivider()
                 }
             }
@@ -623,6 +619,7 @@ private fun StatisticsScreen(
     val active = remember(courses) { courses.filterNot { it.archived } }
     val archived = remember(courses) { courses.filter { it.archived } }
     var archiveExpanded by rememberSaveable { mutableStateOf(true) }
+    var attemptsExpanded by rememberSaveable { mutableStateOf(true) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text("Aktualne kursy", style = MaterialTheme.typography.titleLarge)
@@ -651,8 +648,17 @@ private fun StatisticsScreen(
                 HorizontalDivider()
             }
         }
-        if (attempts.isNotEmpty()) {
-            item { Text("Ostatnie egzaminy", style = MaterialTheme.typography.titleLarge) }
+        item {
+            HorizontalDivider()
+            TextButton(onClick = { attemptsExpanded = !attemptsExpanded }, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ostatnie egzaminy (${attempts.size})", style = MaterialTheme.typography.titleLarge)
+                    Text(if (attemptsExpanded) "Zwiń" else "Rozwiń")
+                }
+            }
+        }
+        if (attemptsExpanded) {
+            if (attempts.isEmpty()) item { Text("Nie ma jeszcze wyników egzaminów.") }
             items(attempts, key = { "attempt-${it.id}" }) { attempt ->
                 Text(byId[attempt.courseId]?.title ?: "Kurs", style = MaterialTheme.typography.titleMedium)
                 Text("${attempt.correct}/${attempt.total} • ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(attempt.finishedAt))}")

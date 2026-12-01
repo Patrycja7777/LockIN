@@ -188,6 +188,32 @@ class DatabaseTest {
         assertEquals(original, repository.observeCourses().first().first { it.id == second.id }.deadlineEpochDay)
     }
 
+    @Test fun coursesAreOrderedByDeadlineThenTitleWithUnscheduledCoursesLast() = runBlocking {
+        val overdue = course(id = "deadline-overdue").copy(title = "Zaległy")
+        val soon = course(id = "deadline-soon").copy(title = "Za chwilę")
+        val sameDay = course(id = "deadline-same").copy(title = "Alfa")
+        val later = course(id = "deadline-later").copy(title = "Beta")
+        val noDate = course(id = "deadline-none").copy(title = "A bez terminu")
+        val otherNoDate = course(id = "deadline-other-none").copy(title = "Z bez terminu")
+        listOf(noDate, soon, later, sameDay, overdue, otherNoDate).forEach { repository.importCourse(it) }
+        val today = StudyDate.today().epochDay
+        repository.setCourseDeadlines(listOf(overdue.id), today - 1)
+        repository.setCourseDeadlines(listOf(soon.id, sameDay.id), today + 1)
+        repository.setCourseDeadlines(listOf(later.id), today + 7)
+        assertEquals(
+            listOf(overdue.id, sameDay.id, soon.id, later.id, noDate.id, otherNoDate.id),
+            repository.observeCourses().first().map { it.id },
+        )
+
+        repository.setCourseDeadlines(listOf(later.id), today - 2)
+        assertEquals(later.id, repository.observeCourses().first().first().id)
+        repository.setCourseDeadlines(listOf(later.id), null)
+        assertEquals(
+            listOf(overdue.id, sameDay.id, soon.id, noDate.id, later.id, otherNoDate.id),
+            repository.observeCourses().first().map { it.id },
+        )
+    }
+
     @Test fun invalidOrArchivedSelectionsCannotPartiallyRescheduleOtherCourses() = runBlocking {
         val first = course(id = "valid-course")
         val archived = course(id = "archived-course")

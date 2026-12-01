@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -155,11 +156,77 @@ class AppScreenTest {
             assertEquals(listOf("B"), model.learningAnswers.getValue(id).selectedIds)
             assertTrue(model.learningAnswers.getValue(id).checked)
         }
-        compose.onNodeWithText("Następne").performScrollTo().performClick()
+        compose.onNodeWithText("Pierwszy niezaliczony").performScrollTo().performClick()
+        await { model.itemIndex.value == 1 }
+        compose.onNodeWithText("Następny niezaliczony").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Pierwszy niezaliczony").assertDoesNotExist()
         compose.onNodeWithText("Poprzednie").performScrollTo().performClick()
         compose.onNodeWithText("B. Błędna odpowiedź").performScrollTo().assertIsOn().assertIsNotEnabled()
         compose.onNodeWithText("Sprawdź odpowiedź").assertIsNotEnabled()
         assertEquals(0, model.courses.value.single().completed)
+    }
+
+    @Test fun nextUncompletedSkipsCompletedAndLockedQuestionsAndWrapsToAnAvailableQuestion() {
+        val course = addQuiz("next-uncompleted", 4)
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.isNotEmpty() }
+        compose.onNodeWithText(course.title).performClick()
+        await { model.items.value.size == 4 }
+        runBlocking { app.repository.markCompleted(model.items.value[1].item.id, true) }
+        await { model.items.value[1].completed }
+
+        compose.onNodeWithText("B. Błędna odpowiedź").performScrollTo().performClick()
+        compose.onNodeWithText("Sprawdź odpowiedź").performScrollTo().performClick()
+        compose.onNodeWithText("Pierwszy niezaliczony").performScrollTo().performClick()
+        await { model.itemIndex.value == 2 }
+        compose.onNodeWithText("Pytanie 3").assertIsDisplayed()
+
+        // Continue forwards, then wrap past the wrong first and completed second question.
+        compose.onNodeWithText("Następny niezaliczony").performScrollTo().performClick()
+        await { model.itemIndex.value == 3 }
+        compose.onNodeWithText("Następny niezaliczony").performScrollTo().performClick()
+        await { model.itemIndex.value == 2 }
+
+        compose.onNodeWithText("B. Błędna odpowiedź").performScrollTo().performClick()
+        compose.onNodeWithText("Sprawdź odpowiedź").performScrollTo().performClick()
+        compose.onNodeWithText("Następny niezaliczony").performScrollTo().performClick()
+        await { model.itemIndex.value == 3 }
+        compose.onNodeWithText("B. Błędna odpowiedź").performScrollTo().performClick()
+        compose.onNodeWithText("Sprawdź odpowiedź").performScrollTo().performClick()
+        compose.onNodeWithText("Następny niezaliczony").performScrollTo().assertIsNotEnabled()
+        assertEquals(1, model.courses.value.single().completed)
+
+        // A new learning session makes the failed questions available again.
+        compose.onNodeWithContentDescription("Wróć").performClick()
+        compose.onNodeWithText(course.title).performClick()
+        await { model.items.value.size == 4 && model.itemIndex.value == 0 }
+        compose.onNodeWithText("Pierwszy niezaliczony").performScrollTo().performClick()
+        await { model.itemIndex.value == 2 }
+        compose.onNodeWithTag("answer-${model.items.value[2].item.id}-B").performScrollTo().performClick()
+        compose.onNodeWithText("Sprawdź odpowiedź").performScrollTo().performClick()
+        assertTrue(model.learningAnswers.getValue(model.items.value[2].item.id).checked)
+    }
+
+    @Test fun codeFieldsAndFencedPowerShellInTheoryHaveSeparateCodeFrames() {
+        val course = ImportedCourse(
+            id = "code-frames", title = "Ramki kodu", kind = CourseKind.THEORY, sourceName = "code.json",
+            items = listOf(ImportItem("code", LessonContent(
+                text = "Przykład:\n```powershell\nGet-Process | Select-Object Name\n```\nOpis po kodzie.",
+                code = "Write-Output \"LockIN\"", language = "ps1",
+            ))),
+        )
+        runBlocking { app.repository.importCourse(course) }
+        val model = MainViewModel(app, SavedStateHandle())
+        compose.setContent { LockInApp(model) }
+        await { model.courses.value.isNotEmpty() }
+        compose.onNodeWithText(course.title).performClick()
+        await { model.items.value.size == 1 }
+        compose.onAllNodesWithTag("code-block").assertCountEquals(2)
+        compose.onNodeWithText("Kod: powershell").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Get-Process | Select-Object Name").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Kod: ps1").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Write-Output \"LockIN\"").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun correctMultipleChoiceIsCountedOnceAndCheckboxesStayLocked() {

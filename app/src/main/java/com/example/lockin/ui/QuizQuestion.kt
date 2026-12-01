@@ -1,7 +1,6 @@
 package com.example.lockin.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,9 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,10 +23,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.lockin.data.LessonContent
 
 internal val CorrectAnswerColor = Color(0xFF95FF9D)
@@ -55,16 +50,8 @@ internal fun QuestionPrompt(content: LessonContent) {
         Text(content.title, style = MaterialTheme.typography.titleMedium)
     }
     val prompt = content.text.ifBlank { content.title }
-    if (prompt.isNotBlank()) SelectionContainer { Text(prompt, style = MaterialTheme.typography.titleLarge) }
-    if (content.code.isNotBlank()) {
-        if (content.language.isNotBlank()) Text("Kod: ${content.language}", style = MaterialTheme.typography.labelLarge)
-        SelectionContainer {
-            Text(
-                content.code, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
-            )
-        }
-    }
+    if (prompt.isNotBlank()) LessonText(prompt, style = MaterialTheme.typography.titleLarge)
+    if (content.code.isNotBlank()) CodeBlock(content.code, content.language)
 }
 
 @Composable

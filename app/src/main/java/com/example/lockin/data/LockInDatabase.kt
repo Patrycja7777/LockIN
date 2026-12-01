@@ -105,7 +105,7 @@ interface CourseDao {
         LEFT JOIN items i ON i.courseId = c.id
         LEFT JOIN progress p ON p.itemId = i.id
         GROUP BY c.id
-        ORDER BY c.title COLLATE NOCASE
+        ORDER BY c.deadlineEpochDay IS NULL, c.deadlineEpochDay, c.title COLLATE NOCASE
     """)
     fun observeCourses(): Flow<List<CourseSummary>>
 
